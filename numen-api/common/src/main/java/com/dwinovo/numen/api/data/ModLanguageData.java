@@ -1560,6 +1560,12 @@ public final class ModLanguageData {
         adder.add("numen.course.guidance", "Pending guidance");
         adder.add("numen.course.guidance_none", "No pending guidance");
         adder.add("numen.course.cancel", "Cancel");
+        adder.add("numen.course.switch_checker", "Switch checker");
+        adder.add("numen.course.start", "Start autonomous");
+        adder.add("numen.course.pause", "Pause");
+        adder.add("numen.course.resume", "Resume");
+        adder.add("numen.course.stop", "Stop");
+        adder.add("numen.course.exit", "Exit autonomous");
         adder.add("numen.settings.nav.search", "Web search");
         adder.add("numen.search.about", "Search provider for autonomous research. The key is stored only on this client and is never sent to the server.");
         adder.add("numen.search.provider", "Provider");
@@ -2415,6 +2421,12 @@ public final class ModLanguageData {
         adder.add("numen.course.guidance", "待投递指导");
         adder.add("numen.course.guidance_none", "没有待投递指导");
         adder.add("numen.course.cancel", "取消");
+        adder.add("numen.course.switch_checker", "切换检查方式");
+        adder.add("numen.course.start", "开启自主模式");
+        adder.add("numen.course.pause", "暂停");
+        adder.add("numen.course.resume", "继续");
+        adder.add("numen.course.stop", "停止");
+        adder.add("numen.course.exit", "退出自主模式");
         adder.add("numen.settings.nav.search", "联网搜索");
         adder.add("numen.search.about", "自主模式研究使用的搜索 provider。密钥只存在本机客户端，不会发送给服务端。");
         adder.add("numen.search.provider", "服务商");

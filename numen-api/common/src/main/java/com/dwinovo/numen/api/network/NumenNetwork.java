@@ -272,6 +272,9 @@ public final class NumenNetwork {
         toServer(com.dwinovo.numen.api.network.payload.AutonomousAckPayload.ID,
                 com.dwinovo.numen.api.network.payload.AutonomousAckPayload::read,
                 com.dwinovo.numen.api.network.payload.AutonomousAckPayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.AutonomousActionPayload.ID,
+                com.dwinovo.numen.api.network.payload.AutonomousActionPayload::read,
+                com.dwinovo.numen.api.network.payload.AutonomousActionPayload::handle);
 
         // C→S: 主人在答复框上的答复(只认主人)。
         toServer(

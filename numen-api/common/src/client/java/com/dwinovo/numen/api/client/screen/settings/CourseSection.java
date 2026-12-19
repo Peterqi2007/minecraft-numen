@@ -121,6 +121,44 @@ final class CourseSection extends SectionPage {
         if (!editable) {
             cy += PageKit.paragraph(f, gx + 1, cy, gw - 2, I18n.get("numen.course.locked"), c.warning()) + 4;
         }
+        // 自主模式的启停/暂停/继续/退出入口（不需要 Node 语言脑或命令）。
+        UUID herNow = companion();
+        if (herNow != null) {
+            int bx = gx + PageKit.ROW_PAD_X;
+            int by = cy + (PageKit.ROW_H - 16) / 2;
+            String modeNow = str(data, "mode");
+            if ("DISABLED".equals(modeNow)) {
+                String label = I18n.get("numen.course.start");
+                int bw = f.surface().textWidth(label) + 14;
+                PageKit.primary(f, "course:auto:on", bx, by, bw, 16, label, true,
+                        () -> ClientCourse.autonomous(herNow, "on"));
+                bx += bw + 4;
+            } else {
+                if ("ACTIVE".equals(modeNow)) {
+                    String pause = I18n.get("numen.course.pause");
+                    int pw = f.surface().textWidth(pause) + 14;
+                    PageKit.button(f, "course:auto:pause", bx, by, pw, 16, null, pause,
+                            () -> ClientCourse.autonomous(herNow, "pause"));
+                    bx += pw + 4;
+                    String stop = I18n.get("numen.course.stop");
+                    int sw2 = f.surface().textWidth(stop) + 14;
+                    PageKit.button(f, "course:auto:stop", bx, by, sw2, 16, null, stop,
+                            () -> ClientCourse.autonomous(herNow, "stop"));
+                    bx += sw2 + 4;
+                } else {
+                    String resume = I18n.get("numen.course.resume");
+                    int rw = f.surface().textWidth(resume) + 14;
+                    PageKit.primary(f, "course:auto:resume", bx, by, rw, 16, resume, true,
+                            () -> ClientCourse.autonomous(herNow, "resume"));
+                    bx += rw + 4;
+                }
+                String exit = I18n.get("numen.course.exit");
+                int ew = f.surface().textWidth(exit) + 14;
+                PageKit.button(f, "course:auto:off", bx, by, ew, 16, null, exit,
+                        () -> ClientCourse.autonomous(herNow, "off"));
+            }
+            cy += PageKit.ROW_H + 2;
+        }
 
         cy += PageKit.groupTitle(f, gx, cy, I18n.get("numen.course.themes"));
         int top = cy;
@@ -151,6 +189,9 @@ final class CourseSection extends SectionPage {
             int reserve = 0;
             if (editable) {
                 reserve += smallButtonWidth(f, I18n.get("numen.course.use")) + 4;
+                if (themeAllows(theme, "ADVANCEMENT") && themeAllows(theme, "GOAL_STEWARD")) {
+                    reserve += smallButtonWidth(f, I18n.get("numen.course.switch_checker")) + 4;
+                }
                 if (!builtIn) {
                     reserve += smallButtonWidth(f, I18n.get("numen.course.delete")) + 4;
                     reserve += smallButtonWidth(f, I18n.get("numen.course.save")) + 4;
@@ -183,6 +224,19 @@ final class CourseSection extends SectionPage {
                                 editingId = id;
                                 nameField.setValue(name);
                                 descField.setValue(desc);
+                            });
+                    bx -= smallButtonWidth(f, I18n.get("numen.course.save")) + 4;
+                }
+                if (themeAllows(theme, "ADVANCEMENT") && themeAllows(theme, "GOAL_STEWARD")) {
+                    PageKit.smallButton(f, "course:checker:" + id, bx, rowY, PageKit.ROW_H,
+                            I18n.get("numen.course.switch_checker"), () -> {
+                                String currentChecker = str(data, "checker");
+                                String next = "ADVANCEMENT".equals(currentChecker) ? "GOAL_STEWARD" : "ADVANCEMENT";
+                                JsonObject body = new JsonObject();
+                                body.addProperty("themeId", id);
+                                body.addProperty("checker", next);
+                                send("selectTheme", body);
+                                notice = "checker switched";
                             });
                 }
             }

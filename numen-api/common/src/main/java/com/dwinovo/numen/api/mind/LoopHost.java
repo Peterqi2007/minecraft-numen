@@ -225,6 +225,9 @@ public final class LoopHost implements ClientContext {
     private final AtomicLong courseRequestSeq = new AtomicLong();
     private final AtomicLong goalEventSeq = new AtomicLong();
     private boolean internalGoalSwitch;
+    /** 正在为开放主题做研究+模型生成下一个 Goal（防重入）。 */
+    private volatile boolean goalPlanning;
+    private CancelToken goalPlanningCancel;
     /** 自主模式 owner guidance 队列（独立旁路，不经过收件箱）。 */
     private final GuidanceDesk guidanceDesk = new GuidanceDesk();
     /** 服务端回执是否已经在本次 run 中确认(用于区分自动续跑与收尾)。 */
@@ -980,6 +983,7 @@ public final class LoopHost implements ClientContext {
                         + "Continue on your own without asking your owner.");
             }
         } else {
+            cancelGoalPlanning();
             guidanceDesk.discardAll();
             guidanceDesk.reopen();
             courseClosing = false;
@@ -989,6 +993,14 @@ public final class LoopHost implements ClientContext {
             lastWokenCourseKey = "";
             consecutiveContinues = 0;
             closingAttempts = 0;
+        }
+    }
+
+    private void cancelGoalPlanning() {
+        goalPlanning = false;
+        if (goalPlanningCancel != null) {
+            goalPlanningCancel.cancel();
+            goalPlanningCancel = null;
         }
     }
 
@@ -1056,9 +1068,13 @@ public final class LoopHost implements ClientContext {
         boolean on = !"DISABLED".equals(p.mode());
         autonomous(on);
         if (!on) {
+            cancelGoalPlanning();
             guidanceDesk.discardAll();
             guidanceDesk.reopen();
             return;
+        }
+        if (!"ACTIVE".equals(p.mode())) {
+            cancelGoalPlanning();
         }
         if ("ACTIVE".equals(p.mode())) {
             String unitKey = courseUnitKey(p);
@@ -1140,20 +1156,68 @@ public final class LoopHost implements ClientContext {
         if (!autonomousActive() || goals.goal() != null || loop.hold() != null) {
             return false;
         }
-        String objective = "builtin:building".equals(s.themeId())
-                ? "Build something new and clearly impressive for the building theme, then verify it visually and finish."
-                : "Work autonomously on the theme " + s.themeId() + ". Choose one concrete, verifiable goal of your own "
-                + "within this theme, complete it, and report what you did. Do not ask your owner questions.";
+        if (goalPlanning) {
+            return true;
+        }
+        if (!ResearchService.available()) {
+            return false;
+        }
+        goalPlanning = true;
+        goalPlanningCancel = new CancelToken();
+        CancelToken token = goalPlanningCancel;
+        String theme = s.themeId();
+        String topic = "Minecraft modded survival: what is one concrete, verifiable goal for the theme "
+                + ("builtin:building".equals(theme) ? "building" : theme) + "?";
+        ResearchService.research(topic, result -> parts.main().execute(() -> {
+            if (!goalPlanning || token.isCancelled()) {
+                return;
+            }
+            if (!result.ok()) {
+                goalPlanning = false;
+                requestCoursePause("goal research failed: " + result.detail());
+                return;
+            }
+            generateGoalFromResearch(s, result.summary(), token);
+        }));
+        return true;
+    }
+
+    private void generateGoalFromResearch(CourseStatePayload s, String summary, CancelToken token) {
+        String system = "You plan one concrete, verifiable goal for an autonomous Minecraft companion inside a given "
+                + "theme. Use the supplied research summary; keep it achievable in survival mode without asking the "
+                + "owner. Reply with the goal text only, in one or two sentences, no bullets, no tool calls, and no "
+                + "mention of your owner.";
+        String user = "Theme: " + s.themeId() + "\nResearch summary: " + summary
+                + "\nPropose one concrete goal for this theme.";
+        ModelRequest request = new ModelRequest(List.of(new ConvoState.Msg.User(user)), List.of(), system);
+        loop.consult(LoopEvent.Purpose.GOAL, request, token, outcome -> parts.main().execute(() -> {
+            if (!goalPlanning || token.isCancelled()) {
+                return;
+            }
+            String objective = "";
+            if (outcome instanceof ModelOutcome.Answered answered) {
+                objective = answered.turn().content() == null ? "" : answered.turn().content().strip();
+            }
+            if (objective.isEmpty() || objective.length() > 600) {
+                goalPlanning = false;
+                requestCoursePause("could not generate an open-topic goal from research");
+                return;
+            }
+            goalPlanning = false;
+            beginAutonomousGoal(s, objective);
+        }));
+    }
+
+    private void beginAutonomousGoal(CourseStatePayload s, String objective) {
         GoalState goal = GoalState.of(objective, System.currentTimeMillis());
         if (!goals.set(goal)) {
-            return false;
+            return;
         }
         long seq = nextGoalEventSequence();
         NumenNetwork.sendToServer(new CourseGoalEventPayload(companion, "CREATED", seq, objective, 0));
         loop.produce(List.of(new EventQueue.Entry(EventTypes.GOAL_DIRECTIVE, GoalPrompts.directive(objective),
                 System.currentTimeMillis(), false)));
         lastWokenCourseKey = courseUnitKey(s);
-        return true;
     }
 
     private long nextGoalEventSequence() {
@@ -1442,6 +1506,7 @@ public final class LoopHost implements ClientContext {
                         reason == null ? "" : reason));
             }
             case "pause" -> {
+                cancelGoalPlanning();
                 CourseStatePayload s = courseState;
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "PAUSED", s.themeId(),
@@ -1452,6 +1517,7 @@ public final class LoopHost implements ClientContext {
                 guidanceDesk.suspend();
             }
             case "stop" -> {
+                cancelGoalPlanning();
                 CourseStatePayload s = courseState;
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "STOPPED", s.themeId(),
@@ -1465,6 +1531,7 @@ public final class LoopHost implements ClientContext {
                 loop.halt(HaltReason.OWNER_STOP);
             }
             case "off" -> {
+                cancelGoalPlanning();
                 autonomous(false);
             }
             default -> {

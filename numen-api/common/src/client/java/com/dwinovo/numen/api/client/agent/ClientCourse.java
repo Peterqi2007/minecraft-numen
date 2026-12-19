@@ -3,6 +3,7 @@ package com.dwinovo.numen.api.client.agent;
 import com.dwinovo.numen.api.network.NumenNetwork;
 import com.dwinovo.numen.api.network.payload.CourseAdminPayload;
 import com.dwinovo.numen.api.network.payload.CourseAdminResultPayload;
+import com.dwinovo.numen.api.network.payload.AutonomousActionPayload;
 import com.google.gson.JsonObject;
 
 import java.util.Map;
@@ -34,5 +35,10 @@ public final class ClientCourse {
         if (done != null) {
             done.accept(p);
         }
+    }
+
+    /** 主人 UI 发起自主模式动作（on/off/pause/resume/stop）；服务端校验主人身份后执行并推状态。 */
+    public static void autonomous(UUID companion, String action) {
+        NumenNetwork.sendToServer(new AutonomousActionPayload(companion, action));
     }
 }

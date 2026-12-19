@@ -8,6 +8,7 @@ import com.dwinovo.numen.api.entity.CompanionRegistry;
 import com.dwinovo.numen.api.network.NumenNetwork;
 import com.dwinovo.numen.api.network.payload.AutonomousAckPayload;
 import com.dwinovo.numen.api.network.payload.AutonomousCommandPayload;
+import com.dwinovo.numen.api.network.payload.AutonomousActionPayload;
 import com.dwinovo.numen.api.platform.Services;
 import com.dwinovo.numen.api.program.ServerPrograms;
 import net.minecraft.commands.CommandSourceStack;
@@ -196,6 +197,57 @@ public final class AutonomousService {
         ServerPlayer owner = server.getPlayerList().getPlayer(ownerId);
         if (owner != null) {
             NumenNetwork.sendToPlayer(owner, new AutonomousCommandPayload(companion, action, IDS.incrementAndGet()));
+        }
+    }
+
+    /** 主人 UI 发起的动作；只认主人，其余一律忽略。与命令共用同一套模式与握手。 */
+    public static void actionFromClient(AutonomousActionPayload p, ServerPlayer player) {
+        MinecraftServer server = player.server;
+        CompanionRegistry.Entry entry = CompanionRegistry.get(server).find(p.companion());
+        if (entry == null || !entry.owner().equals(player.getUUID())) {
+            return;
+        }
+        CourseServer cs = CourseServer.find(server);
+        if (cs == null) {
+            return;
+        }
+        String action = p.action() == null ? ACTION_STATUS : p.action().toLowerCase(java.util.Locale.ROOT);
+        CourseState state = cs.state(p.companion());
+        switch (action) {
+            case ACTION_STATUS -> cs.pushState(p.companion());
+            case ACTION_OFF -> {
+                cs.setModeAndCommit(p.companion(), CourseMode.DISABLED);
+                sendToOwner(server, entry.owner(), p.companion(), ACTION_OFF);
+            }
+            case ACTION_PAUSE -> {
+                if (state.mode != CourseMode.DISABLED) {
+                    cs.setModeAndCommit(p.companion(), CourseMode.PAUSED);
+                    sendToOwner(server, entry.owner(), p.companion(), ACTION_PAUSE);
+                }
+            }
+            case ACTION_STOP -> {
+                if (state.mode != CourseMode.DISABLED) {
+                    cs.setModeAndCommit(p.companion(), CourseMode.STOPPED);
+                    ServerPrograms.ownerGone(p.companion());
+                    sendToOwner(server, entry.owner(), p.companion(), ACTION_STOP);
+                }
+            }
+            case ACTION_ON -> {
+                if (state.mode == CourseMode.DISABLED) {
+                    long id = IDS.incrementAndGet();
+                    PENDING.put(id, new Pending(p.companion(), ACTION_ON, entry.owner()));
+                    NumenNetwork.sendToPlayer(player, new AutonomousCommandPayload(p.companion(), ACTION_ON, id));
+                }
+            }
+            case ACTION_RESUME -> {
+                if (state.mode == CourseMode.PAUSED || state.mode == CourseMode.STOPPED
+                        || state.mode == CourseMode.PAUSED_RECOVERY) {
+                    long id = IDS.incrementAndGet();
+                    PENDING.put(id, new Pending(p.companion(), ACTION_RESUME, entry.owner()));
+                    NumenNetwork.sendToPlayer(player, new AutonomousCommandPayload(p.companion(), ACTION_RESUME, id));
+                }
+            }
+            default -> { }
         }
     }
 
