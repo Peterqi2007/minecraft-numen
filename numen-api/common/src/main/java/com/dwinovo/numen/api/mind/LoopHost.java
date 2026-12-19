@@ -235,6 +235,10 @@ public final class LoopHost implements ClientContext {
     private volatile int pendingCourseReviews;
     /** 是否有 run 结束兜底审核在飞。 */
     private volatile boolean fallbackReviewActive;
+    /** 仅文字收尾态里是否见到过一条真正的纯文字回复。 */
+    private volatile boolean closingTextReplySeen;
+    /** 仅文字收尾态里模型是否尝试过调用工具（即使被门禁拒绝也算失败）。 */
+    private volatile boolean closingToolAttempted;
     /** 本课程实例的 CourseReview 端口。 */
     private final CoursePort coursePort = new CoursePort() {
         @Override
@@ -1193,6 +1197,16 @@ public final class LoopHost implements ClientContext {
 
     /** 内核事件监听：run 正常收尾时推进课程、自动续跑或兜底审核。 */
     private void onCourseLoopEvent(LoopEvent event) {
+        if (event instanceof LoopEvent.AssistantMessage message) {
+            if (courseClosing) {
+                if (message.turn().hasToolCalls()) {
+                    closingToolAttempted = true;
+                } else {
+                    closingTextReplySeen = true;
+                }
+            }
+            return;
+        }
         if (!(event instanceof LoopEvent.RunEnded ended)) {
             return;
         }
@@ -1203,10 +1217,14 @@ public final class LoopHost implements ClientContext {
             lastWokenCourseKey = "";
             guidanceDesk.discardAll();
             requestCoursePause("research failed at run level");
+            courseClosing = false;
+            courseConfirmedInRun = false;
             return;
         }
         if (ended.end() instanceof RunEnd.Failed) {
             guidanceDesk.discardAll();
+            courseClosing = false;
+            courseConfirmedInRun = false;
             return;
         }
         if (ended.end() instanceof RunEnd.Halted halted) {
@@ -1215,6 +1233,8 @@ public final class LoopHost implements ClientContext {
             } else {
                 guidanceDesk.discardAll();
             }
+            courseClosing = false;
+            courseConfirmedInRun = false;
             return;
         }
         if (!(ended.end() instanceof RunEnd.Done)) {
@@ -1225,12 +1245,23 @@ public final class LoopHost implements ClientContext {
             return;
         }
         if (courseClosing || courseConfirmedInRun) {
-            // 审核通过后的最终回复已完成：进入下一课（如果服务端状态已经是下一个 milestone）。
+            // 审核通过后必须先看到一条真正的纯文字最终回复；空回复、PASS 或再次调用工具都算失败：
+            // 已提交状态保留，暂停自动推进，不发下一课唤醒，等待主人显式恢复。
+            boolean validTextReply = closingTextReplySeen && !closingToolAttempted;
             courseClosing = false;
             courseConfirmedInRun = false;
             closingAttempts = 0;
             consecutiveContinues = 0;
             lastWokenCourseKey = "";
+            boolean hadText = closingTextReplySeen;
+            boolean attemptedTools = closingToolAttempted;
+            closingTextReplySeen = false;
+            closingToolAttempted = false;
+            if (!validTextReply) {
+                requestCoursePause(attemptedTools ? "closing reply attempted tools after confirmation"
+                        : "closing reply was empty or PASS after confirmation");
+                return;
+            }
             guidanceDesk.reopen();
             maybeWakeCourse();
             return;
@@ -1310,6 +1341,8 @@ public final class LoopHost implements ClientContext {
             courseConfirmedInRun = true;
             researchUnlocked = false;
             guidanceDesk.beginClosing();
+            closingTextReplySeen = false;
+            closingToolAttempted = false;
         }
         if (result == ReviewResult.ERROR) {
             requestCoursePause("course review failed: " + p.message());
