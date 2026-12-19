@@ -145,6 +145,7 @@ public final class AutonomousService {
                 }
                 dropPending(companion);
                 cs.setModeAndCommit(companion, CourseMode.PAUSED);
+                ServerPrograms.ownerGone(companion);
                 sendToOwner(server, entry.owner(), companion, ACTION_PAUSE);
                 reply(source, entry.name(), "autonomous mode is paused");
                 return 1;
@@ -229,6 +230,7 @@ public final class AutonomousService {
                 if (state.mode != CourseMode.DISABLED) {
                     dropPending(p.companion());
                     cs.setModeAndCommit(p.companion(), CourseMode.PAUSED);
+                    ServerPrograms.ownerGone(p.companion());
                     sendToOwner(server, entry.owner(), p.companion(), ACTION_PAUSE);
                 }
             }

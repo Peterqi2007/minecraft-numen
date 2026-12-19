@@ -1437,9 +1437,15 @@ public final class LoopHost implements ClientContext {
             List<com.dwinovo.numen.api.agent.provider.LlmToolCall> batch) {
         boolean closing = courseClosing;
         boolean locked = researchLocked();
+        CourseStatePayload state = courseState;
+        boolean autonomousPaused = autonomous && state != null && !"ACTIVE".equals(state.mode());
         boolean mixedCourseReview = batch.size() > 1
                 && batch.stream().anyMatch(c -> CourseReviewTool.NAME.equals(c.name()));
         return call -> {
+            if (autonomousPaused) {
+                return "Autonomous mode is paused or stopped; no tools are dispatched. "
+                        + "Use /numen autonomous resume to continue, or off to leave autonomous mode.";
+            }
             if (mixedCourseReview) {
                 return "CourseReview must be called alone, never in the same tool batch as any other tool. "
                         + "Nothing in this batch was run; call CourseReview by itself next.";
@@ -1526,6 +1532,9 @@ public final class LoopHost implements ClientContext {
                 }
                 lastWokenCourseKey = "";
                 guidanceDesk.suspend();
+                // pause 必须立即冻结 AgentLoop：取消当前 run、在飞工具与排队唤醒；
+                // 只改课程镜像会让当前 run(以及 GoalSteward 的续跑事件)继续派发身体任务。
+                loop.halt(HaltReason.OWNER_STOP);
             }
             case "stop" -> {
                 cancelGoalPlanning();
