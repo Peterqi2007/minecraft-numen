@@ -1078,7 +1078,15 @@ public final class LoopHost implements ClientContext {
                 guidanceDesk.resume();
                 lastWokenCourseKey = "";
             }
-            maybeWakeCourse();
+            if (p.completed() && "ADVANCEMENT".equals(p.checker()) && !courseClosing
+                    && loop.phase() == null && loop.hold() == null && pendingCourseReviews == 0
+                    && !fallbackReviewActive) {
+                // 定期/恢复兜底：服务端镜像显示 isDone 而循环空闲，走同一个审核入口确认而不是再叫模型。
+                lastWokenCourseKey = courseUnitKey(p);
+                fallbackReview();
+            } else {
+                maybeWakeCourse();
+            }
         } else if ("PAUSED".equals(p.mode()) || "STOPPED".equals(p.mode())
                 || "PAUSED_RECOVERY".equals(p.mode())) {
             guidanceDesk.suspend();
@@ -1864,6 +1872,11 @@ public final class LoopHost implements ClientContext {
             // 型号不收图就不发结果带图的工具:发了她也用不上它的结果
             List<NumenTool> offered = parts.tools().all().stream()
                     .filter(tool -> endpoint.model().images() || !tool.returnsPictures()).toList();
+            boolean courseReviewAvailable = autonomous && cs != null && "ADVANCEMENT".equals(cs.checker())
+                    && !cs.currentMilestoneId().isBlank();
+            if (!courseReviewAvailable) {
+                offered = offered.stream().filter(tool -> !CourseReviewTool.NAME.equals(tool.name())).toList();
+            }
             if (autonomous) {
                 offered = offered.stream().filter(tool -> !tool.waitsForOwner()).toList();
             }

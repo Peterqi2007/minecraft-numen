@@ -232,8 +232,7 @@ public final class Conversations {
         if (brain == null) {
             return false;
         }
-        brain.submitPrompt(text);
-        return true;
+        return brain.submitPrompt(text);
     }
 
     /** 她此刻在向主人提问的提问;没有是 null。 */

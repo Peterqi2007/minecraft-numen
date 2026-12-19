@@ -174,6 +174,8 @@ public final class CompanionTickDispatcher {
                 }
             }
         }
+        // P3 课程兜底检查:定期发现已经 isDone() 但尚未申报的里程碑，推一份只读镜像让主人客户端走同一审核入口。
+        com.dwinovo.numen.api.course.CourseServer.tick(server);
     }
 
     /**

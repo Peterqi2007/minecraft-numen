@@ -61,6 +61,7 @@ public final class CourseServer {
     private final ThemeService themes;
     private final Map<UUID, CourseState> states = new ConcurrentHashMap<>();
     private final Object stateLock = new Object();
+    private long tickCounter;
 
     private CourseServer(MinecraftServer server) {
         this.server = server;
@@ -500,6 +501,30 @@ public final class CourseServer {
         NumenNetwork.sendToPlayer(owner, new CourseStatePayload(companion, worldKey, state.mode.name(),
                 state.themeId, state.checker.name(), state.currentMilestoneId, state.curriculumRevision, done,
                 courseXml(companion), state.completedGoalCount, state.notMetCheckCount));
+    }
+
+    /** 服务端每刻调一次；每 100 刻(5 秒)静默检查一次已加载的活跃成就课程，发现 isDone() 未申报就推镜像。 */
+    public static void tick(MinecraftServer server) {
+        CourseServer cs = find(server);
+        if (cs != null) {
+            cs.periodicCheck();
+        }
+    }
+
+    private void periodicCheck() {
+        if (++tickCounter % 100 != 0) {
+            return;
+        }
+        for (UUID companion : CompanionRegistry.get(server).all()) {
+            CourseState state = states.get(companion);
+            if (state == null || state.mode != CourseMode.ACTIVE || state.checker != Checker.ADVANCEMENT
+                    || state.currentMilestoneId.isBlank()) {
+                continue;
+            }
+            if (advancementDone(companion, state.currentMilestoneId)) {
+                pushState(companion);
+            }
+        }
     }
 
     // ---- 主题管理与课程状态 UI ----

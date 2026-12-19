@@ -33,4 +33,15 @@ class ResearchToolTest {
         assertFalse(redacted.contains("sk-abcdef123456"), redacted);
         assertTrue(redacted.contains("find iron"), redacted);
     }
+
+    @Test
+    void pageHostsMustBeOnTheWhitelistExactlyOrAsASubdomain() {
+        assertTrue(ResearchService.allowedHost("minecraft.wiki"));
+        assertTrue(ResearchService.allowedHost("zh.minecraft.wiki"));
+        assertTrue(ResearchService.allowedHost("www.mcmod.cn"));
+        assertTrue(ResearchService.allowedHost("github.com"));
+        assertFalse(ResearchService.allowedHost("evil.com"));
+        assertFalse(ResearchService.allowedHost("minecraft.wiki.evil.com"));
+        assertFalse(ResearchService.allowedHost("notgithub.com"));
+    }
 }

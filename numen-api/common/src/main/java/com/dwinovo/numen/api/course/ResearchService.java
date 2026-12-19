@@ -18,8 +18,10 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.io.InputStream;
 
 /**
  * 主人客户端上的研究服务：从 {@code config/numen/client/search.json} 读 provider 配置，从
@@ -35,6 +37,16 @@ public final class ResearchService {
     private ResearchService() {}
 
     private record Config(String provider, String key, String cx, int maxSearches) {}
+
+    private record Hit(String title, String snippet, String url) {}
+
+    /** 网页读取的来源白名单（主机名精确匹配或子域）；不在名单里的结果只用搜索片段，不抓取正文。 */
+    private static final Set<String> PAGE_ALLOWLIST = Set.of(
+            "minecraft.wiki", "zh.minecraft.wiki", "minecraft.fandom.com", "minecraft.net", "www.minecraft.net",
+            "mcmod.cn", "www.mcmod.cn", "github.com", "raw.githubusercontent.com", "modrinth.com", "www.modrinth.com",
+            "curseforge.com", "www.curseforge.com");
+    private static final int MAX_PAGE_BYTES = 200_000;
+    private static final int MAX_REDIRECTS = 3;
 
     public static Path configFile() {
         return Homes.clientDir().resolve("search.json");
@@ -101,7 +113,7 @@ public final class ResearchService {
         }
         CompletableFuture.supplyAsync(() -> {
             try {
-                List<String> hits = search(config, "Minecraft");
+                List<Hit> hits = search(config, "Minecraft");
                 return hits.isEmpty() ? "provider reachable but returned no results" : "ok (" + hits.size() + " results)";
             } catch (Exception e) {
                 return "failed: " + redact(e.getMessage());
@@ -135,30 +147,43 @@ public final class ResearchService {
     }
 
     private static ResearchPort.Result run(Config config, String topic) {
-        List<String> notes = new ArrayList<>();
+        List<Hit> hits = new ArrayList<>();
         String query = topic;
         for (int step = 0; step < config.maxSearches(); step++) {
-            List<String> hits;
+            List<Hit> found;
             try {
-                hits = search(config, query);
+                found = search(config, query);
             } catch (Exception e) {
                 return ResearchPort.Result.runtimeFailure("provider " + config.provider() + " failed: "
                         + redact(e.getMessage()) + "");
             }
-            notes.addAll(hits);
-            if (notes.size() >= 3) {
+            hits.addAll(found);
+            if (hits.size() >= 3) {
                 break;
             }
             query = topic + " minecraft wiki";
         }
-        if (notes.isEmpty()) {
+        if (hits.isEmpty()) {
             return ResearchPort.Result.runtimeFailure("no evidence was found for the research question");
         }
-        String summary = String.join("; ", notes.stream().limit(4).toList());
+        List<String> notes = new ArrayList<>();
+        notes.addAll(hits.stream().limit(4)
+                .map(h -> truncate(h.title().isBlank() ? h.snippet() : h.title() + ": " + h.snippet(), 140)).toList());
+        // 只读白名单内的网页正文，逐跳校验、无凭证、限时限量；网页读取失败只退化为已有搜索片段，不吞掉整次研究。
+        for (Hit hit : hits.stream().limit(2).toList()) {
+            if (!notes.isEmpty() && notes.size() >= 4) {
+                break;
+            }
+            String page = fetchPage(hit.url());
+            if (page != null && !page.isBlank()) {
+                notes.add(truncate(page, 140));
+            }
+        }
+        String summary = String.join("; ", notes.stream().limit(5).toList());
         return ResearchPort.Result.success(ResearchTool.sanitize(summary));
     }
 
-    private static List<String> search(Config config, String query) throws Exception {
+    private static List<Hit> search(Config config, String query) throws Exception {
         return switch (config.provider()) {
             case "tavily" -> tavily(config, query);
             case "bocha" -> bocha(config, query);
@@ -167,34 +192,34 @@ public final class ResearchService {
         };
     }
 
-    private static List<String> tavily(Config config, String query) throws Exception {
+    private static List<Hit> tavily(Config config, String query) throws Exception {
         JsonObject body = new JsonObject();
         body.addProperty("api_key", config.key());
         body.addProperty("query", query);
         body.addProperty("max_results", 5);
         body.addProperty("search_depth", "basic");
         JsonObject resp = postJson("https://api.tavily.com/search", body, null);
-        List<String> out = new ArrayList<>();
+        List<Hit> out = new ArrayList<>();
         if (resp.has("results") && resp.get("results").isJsonArray()) {
             for (JsonElement e : resp.getAsJsonArray("results")) {
                 JsonObject o = e.getAsJsonObject();
                 String title = str(o, "title");
                 String content = str(o, "content");
                 if (!content.isBlank()) {
-                    out.add(truncate(title.isBlank() ? content : title + ": " + content, 140));
+                    out.add(new Hit(title, content, str(o, "url")));
                 }
             }
         }
         return out;
     }
 
-    private static List<String> bocha(Config config, String query) throws Exception {
+    private static List<Hit> bocha(Config config, String query) throws Exception {
         JsonObject body = new JsonObject();
         body.addProperty("query", query);
         body.addProperty("summary", true);
         body.addProperty("count", 5);
         JsonObject resp = postJson("https://api.bochaai.com/v1/web-search", body, "Bearer " + config.key());
-        List<String> out = new ArrayList<>();
+        List<Hit> out = new ArrayList<>();
         if (resp.has("data") && resp.get("data").isJsonObject()) {
             JsonObject data = resp.getAsJsonObject("data");
             if (data.has("webPages") && data.get("webPages").isJsonObject()
@@ -203,7 +228,7 @@ public final class ResearchService {
                     JsonObject o = e.getAsJsonObject();
                     String snippet = str(o, "snippet");
                     if (!snippet.isBlank()) {
-                        out.add(truncate(snippet, 140));
+                        out.add(new Hit(str(o, "name"), snippet, str(o, "url")));
                     }
                 }
             }
@@ -211,7 +236,7 @@ public final class ResearchService {
         return out;
     }
 
-    private static List<String> google(Config config, String query) throws Exception {
+    private static List<Hit> google(Config config, String query) throws Exception {
         if (config.cx().isBlank()) {
             throw new IllegalArgumentException("google search needs a cx in search.json");
         }
@@ -223,17 +248,72 @@ public final class ResearchService {
             throw new IllegalStateException("HTTP " + response.statusCode());
         }
         JsonObject resp = JsonParser.parseString(response.body()).getAsJsonObject();
-        List<String> out = new ArrayList<>();
+        List<Hit> out = new ArrayList<>();
         if (resp.has("items") && resp.get("items").isJsonArray()) {
             for (JsonElement e : resp.getAsJsonArray("items")) {
                 JsonObject o = e.getAsJsonObject();
                 String snippet = str(o, "snippet");
                 if (!snippet.isBlank()) {
-                    out.add(truncate(snippet, 140));
+                    out.add(new Hit(str(o, "title"), snippet, str(o, "link")));
                 }
             }
         }
         return out;
+    }
+
+    /**
+     * 读取白名单站点的一页正文：只接受 https、不允许凭证、不跟随跨白名单跳转（每一跳都校验），失败返回 null。
+     */
+    private static String fetchPage(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return null;
+        }
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+                if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                        || !allowedHost(uri.getHost()) || uri.getUserInfo() != null) {
+                    return null;
+                }
+                HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(8))
+                        .header("User-Agent", "NumenResearch/0.1 (read-only)")
+                        .GET().build();
+                HttpResponse<InputStream> response = HTTP.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                int code = response.statusCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = response.headers().firstValue("Location").orElse(null);
+                    if (location == null || location.isBlank()) {
+                        return null;
+                    }
+                    uri = uri.resolve(location.trim());
+                    continue;
+                }
+                if (code / 100 != 2) {
+                    return null;
+                }
+                byte[] bytes;
+                try (InputStream in = response.body()) {
+                    bytes = in.readNBytes(MAX_PAGE_BYTES);
+                }
+                String html = new String(bytes, StandardCharsets.UTF_8);
+                String text = html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", " ")
+                        .replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").strip();
+                return text.isBlank() ? null : text;
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    static boolean allowedHost(String host) {
+        String h = host.toLowerCase(Locale.ROOT);
+        for (String allowed : PAGE_ALLOWLIST) {
+            if (h.equals(allowed) || h.endsWith("." + allowed)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static JsonObject postJson(String url, JsonObject body, String authorization) throws Exception {
