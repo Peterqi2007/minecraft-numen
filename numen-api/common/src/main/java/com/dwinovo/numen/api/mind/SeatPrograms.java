@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * 大脑把她的程序交给座位去跑({@link ProgramHost} 的这一头):一整段程序经 {@code program/run} 送到服务端的身体旁边,结局恰好交回一次;
@@ -28,23 +29,37 @@ final class SeatPrograms implements ProgramHost {
     private final Executor main;
     private final LongSupplier generation;
     private final Consumer<SeatState> states;
+    /** 启动程序那一刻的自治会话;没有返回 null。 */
+    private final Supplier<String> autonomySession;
     /** 等答复的程序;切断后晚到的结局换一个收件人({@link #afterwards}),不等了的摘掉。 */
     private final Map<String, Consumer<Program.Outcome>> waiting = new ConcurrentHashMap<>();
+    /** 每段程序启动时的自治来源;切断后的收尾事件还要靠它打标。 */
+    private final Map<String, String> scopes = new ConcurrentHashMap<>();
 
     SeatPrograms(SeatClient seat, UUID companion, Executor main, LongSupplier generation,
-                 Consumer<SeatState> states) {
+                 Consumer<SeatState> states, Supplier<String> autonomySession) {
         this.seat = seat;
         this.companion = companion;
         this.main = main;
         this.generation = generation;
         this.states = states;
+        this.autonomySession = autonomySession;
     }
 
     @Override
     public void run(UUID who, String programId, String code, Consumer<Program.Outcome> done) {
+        String scope = autonomySession.get();
+        if (scope != null && !scope.isBlank()) {
+            scopes.put(programId, scope);
+        }
         waiting.put(programId, done);
-        seat.run(companion, generation.getAsLong(), programId, code)
+        seat.run(companion, generation.getAsLong(), programId, code, scope)
                 .whenComplete((result, failed) -> main.execute(() -> answered(programId, result, failed)));
+    }
+
+    /** 这段程序启动时所属的自治会话;普通程序或已经清理掉的程序是 null。 */
+    String scopeOf(String programId) {
+        return scopes.get(programId);
     }
 
     private void answered(String programId, ProgramResult result, Throwable failed) {
@@ -58,8 +73,12 @@ final class SeatPrograms implements ProgramHost {
             states.accept(result.state());
             outcome = result.outcome();
         }
-        if (to != null) {   // 不等了的就没有收件人
-            to.accept(outcome);
+        try {
+            if (to != null) {   // 不等了的就没有收件人
+                to.accept(outcome);
+            }
+        } finally {
+            scopes.remove(programId);
         }
     }
 
@@ -71,6 +90,7 @@ final class SeatPrograms implements ProgramHost {
     @Override
     public void forget(String programId) {
         waiting.remove(programId);
+        scopes.remove(programId);
     }
 
     @Override

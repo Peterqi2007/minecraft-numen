@@ -90,6 +90,34 @@ final class ServerSeatWorld implements SeatWorld {
     }
 
     @Override
+    public void prepareOpen(UUID companion) {
+        MinecraftServer current = server;
+        if (current == null) {
+            return;
+        }
+        com.dwinovo.numen.api.course.CourseServer courses =
+                com.dwinovo.numen.api.course.CourseServer.find(current);
+        if (courses != null) {
+            // 重连前仍 ACTIVE 的自治会话要先降为恢复态并把旧 token 关掉,再读队列快照。
+            courses.onClientPresenceChanged(companion, true);
+        }
+    }
+
+    @Override
+    public boolean acceptsEventScope(UUID companion, String autonomySession) {
+        if (autonomySession == null || autonomySession.isBlank()) {
+            return true;
+        }
+        MinecraftServer current = server;
+        if (current == null) {
+            return true;
+        }
+        com.dwinovo.numen.api.course.CourseServer courses =
+                com.dwinovo.numen.api.course.CourseServer.find(current);
+        return courses == null || courses.acceptsAutonomyScope(companion, autonomySession);
+    }
+
+    @Override
     public long gameTime() {
         return running().overworld().getGameTime();
     }

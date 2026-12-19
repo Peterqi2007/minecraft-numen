@@ -87,6 +87,7 @@ import com.dwinovo.numen.api.course.ResearchService;
 import com.dwinovo.numen.api.network.NumenNetwork;
 import com.dwinovo.numen.api.network.payload.AutonomousAckPayload;
 import com.dwinovo.numen.api.network.payload.AutonomousCommandPayload;
+import com.dwinovo.numen.api.network.payload.AutonomyBoundaryPayload;
 import com.dwinovo.numen.api.network.payload.CourseReviewPayload;
 import com.dwinovo.numen.api.network.payload.CoursePausePayload;
 import com.dwinovo.numen.api.network.payload.CourseReviewResultPayload;
@@ -208,6 +209,13 @@ public final class LoopHost implements ClientContext {
     private volatile boolean autonomous;
     /** 服务端推来的课程只读镜像;没收到过是 null。 */
     private volatile CourseStatePayload courseState;
+    /**
+     * 主人在客户端按了停止(OWNER_STOP)但服务端新会话的课程镜像还没回来时,先把旧 token 当成已失效;
+     * 新镜像带来不同的 token 后清掉。它是客户端本地栅栏,不是权威 token。
+     */
+    private volatile String closedAutonomySession = "";
+    /** on/resume 已通过客户端校验、等带新 token 的 ACTIVE 课程镜像到达后再放行内脑。 */
+    private volatile String pendingActiveAction = "";
     /** 当前课程是否处于审核通过后的仅文字收尾态(只在内存里)。 */
     private volatile boolean courseClosing;
     /** 本课程单元是否已取得有效研究 brief(解锁全部工具);初始研究门禁用。 */
@@ -360,7 +368,7 @@ public final class LoopHost implements ClientContext {
         this.bindingDoc = new JsonDoc(home.file(Bindings.FILE), Bindings.FORMAT, home.io());
         this.skills = SkillRegistry.of(parts.libraries().apply(Mount.SKILLS.kind()), () -> mounted(Mount.SKILLS));
         this.programs = new SeatPrograms(parts.seat(), companion, parts.main(), () -> generation,
-                this::stateArrived);
+                this::stateArrived, this::autonomySessionNow);
         ToolAnchor anchor = new ToolAnchor() {
             @Override
             public UUID entityUuid() {
@@ -444,6 +452,7 @@ public final class LoopHost implements ClientContext {
         this.tokens = new TokenLedger(companion, new JsonDoc(home.file(STATS), JsonDoc.Format.of(1), home.io()));
         this.compactor = new Compactor(companion.toString(), convo, () -> parts.mind().endpoint(bound(Slot.PROVIDER)));
         this.loop = new AgentLoop(companion.toString(), new Model(), tools, convo, queue, compactor, new Host());
+        this.loop.scopeGate(this::autonomyScopeValid);
         this.loop.guidance(new GuidancePort() {
             @Override
             public String take() {
@@ -580,6 +589,12 @@ public final class LoopHost implements ClientContext {
         convo.replaceAll(replay.context());
         Rows.Goal goal = Rows.goal(record.opening().goal());
         goals.restore(goal == null ? null : GoalState.restored(goal));
+        CourseStatePayload attachedCourse = courseState;
+        if (goal != null && attachedCourse != null && "ACTIVE".equals(attachedCourse.mode())
+                && "GOAL_STEWARD".equals(attachedCourse.checker())
+                && attachedCourse.autonomySession() != null && !attachedCourse.autonomySession().isBlank()) {
+            goals.bindAutonomySession(attachedCourse.autonomySession());
+        }
         opened.queue().forEach(event -> clock.set(event.gameTime(), event.dayTime()));
         queue.reset(opened.queue().stream().map(SeatEvent::entry).toList());
         wakes.clear();
@@ -948,6 +963,15 @@ public final class LoopHost implements ClientContext {
 
     /** 主人按停止。 */
     public void abort() {
+        pendingActiveAction = "";
+        CourseStatePayload s = courseState;
+        if (autonomous && s != null && "ACTIVE".equals(s.mode())
+                && s.autonomySession() != null && !s.autonomySession().isBlank()) {
+            // 先在本地把当前自治会话关掉,再请服务端轮换 token;两步之间到达的旧收尾也会被本地栅栏挡住。
+            closedAutonomySession = s.autonomySession();
+            discardStaleAutonomyEvents();
+            NumenNetwork.sendToServer(new AutonomyBoundaryPayload(companion, "owner_stop"));
+        }
         loop.halt(HaltReason.OWNER_STOP);
     }
 
@@ -1008,8 +1032,31 @@ public final class LoopHost implements ClientContext {
 
     /** 自主模式是否处于可推进的 ACTIVE（区别于暂停/停止等仍属自主会话的状态）。 */
     public boolean autonomousActive() {
+        return autonomous && autonomySessionNow() != null;
+    }
+
+    /** 当前可用的自治会话 token;不在 ACTIVE、没有 token 或已被本地停止栅栏关掉时是 null。 */
+    private String autonomySessionNow() {
         CourseStatePayload s = courseState;
-        return autonomous && s != null && "ACTIVE".equals(s.mode());
+        if (s == null || !"ACTIVE".equals(s.mode())) {
+            return null;
+        }
+        String session = s.autonomySession();
+        if (session == null || session.isBlank() || session.equals(closedAutonomySession)) {
+            return null;
+        }
+        return session;
+    }
+
+    /** 代理程序/GoalSteward 带来的来源标记是否仍属于当前有效的自治会话。 */
+    private boolean autonomyScopeValid(String session) {
+        String current = autonomySessionNow();
+        return current != null && current.equals(session);
+    }
+
+    /** 丢掉本地已收但作用域已失效的自治条目;无标记的主人/控制/安全条目不受影响。 */
+    private void discardStaleAutonomyEvents() {
+        loop.discardInvalidScopedEvents();
     }
 
     /** 当前课程镜像（没有收到过返回 null）。 */
@@ -1058,6 +1105,15 @@ public final class LoopHost implements ClientContext {
         }
         CourseStatePayload old = courseState;
         courseState = p;
+        String oldSession = old == null ? "" : old.autonomySession();
+        String newSession = p.autonomySession() == null ? "" : p.autonomySession();
+        if (!newSession.equals(closedAutonomySession)) {
+            closedAutonomySession = "";
+        }
+        // token 换了、被清掉，或进入的不是 ACTIVE:旧自治来源的已收条目现在就不该再派发。
+        if (!oldSession.equals(newSession) || !"ACTIVE".equals(p.mode())) {
+            discardStaleAutonomyEvents();
+        }
         if (old != null && "GOAL_STEWARD".equals(p.checker()) && !old.themeId().equals(p.themeId())
                 && goals.goal() != null) {
             internalGoalSwitch = true;
@@ -1093,6 +1149,17 @@ public final class LoopHost implements ClientContext {
                 guidanceDesk.reopen();
                 guidanceDesk.resume();
                 lastWokenCourseKey = "";
+                // 只有显式开始一个新会话才改绑自治 Goal;OWNER_STOP 的 token 轮换不重绑。
+                if ("GOAL_STEWARD".equals(p.checker()) && goals.goal() != null) {
+                    goals.bindAutonomySession(newSession);
+                }
+            }
+            if (!newSession.isBlank() && !pendingActiveAction.isEmpty()) {
+                String action = pendingActiveAction;
+                pendingActiveAction = "";
+                loop.resumeFromOwnerCommand();
+                Constants.LOG.info("[numen-course#{}] autonomy session {} is active after {} ack; loop resumed",
+                        companion, newSession, action);
             }
             if (p.completed() && "ADVANCEMENT".equals(p.checker()) && !courseClosing
                     && loop.phase() == null && loop.hold() == null && pendingCourseReviews == 0
@@ -1148,7 +1215,7 @@ public final class LoopHost implements ClientContext {
         }
         lastWokenCourseKey = key;
         loop.wakeForCourse(new EventQueue.Entry(EventTypes.COURSE, courseEventText(s, false),
-                System.currentTimeMillis(), true));
+                System.currentTimeMillis(), true).withAutonomySession(autonomySessionNow()));
     }
 
     /** 为开放主题生成并设置同主题的下一个 Goal（新 Goal 生命周期，重新进入初始研究门禁）。 */
@@ -1210,13 +1277,15 @@ public final class LoopHost implements ClientContext {
 
     private void beginAutonomousGoal(CourseStatePayload s, String objective) {
         GoalState goal = GoalState.of(objective, System.currentTimeMillis());
-        if (!goals.set(goal)) {
+        boolean started = goals.set(goal);
+        goals.bindAutonomySession(autonomySessionNow());
+        if (!started) {
             return;
         }
         long seq = nextGoalEventSequence();
         NumenNetwork.sendToServer(new CourseGoalEventPayload(companion, "CREATED", seq, objective, 0));
         loop.produce(List.of(new EventQueue.Entry(EventTypes.GOAL_DIRECTIVE, GoalPrompts.directive(objective),
-                System.currentTimeMillis(), false)));
+                System.currentTimeMillis(), false).withAutonomySession(autonomySessionNow())));
         lastWokenCourseKey = courseUnitKey(s);
     }
 
@@ -1386,7 +1455,7 @@ public final class LoopHost implements ClientContext {
         consecutiveContinues++;
         lastWokenCourseKey = courseUnitKey(s);
         loop.wakeForCourse(new EventQueue.Entry(EventTypes.COURSE, courseEventText(s, true),
-                System.currentTimeMillis(), true));
+                System.currentTimeMillis(), true).withAutonomySession(autonomySessionNow()));
     }
 
     /** 服务端 CourseReview 回执。 */
@@ -1399,7 +1468,7 @@ public final class LoopHost implements ClientContext {
         if (old != null) {
             courseState = new CourseStatePayload(companion, old.worldKey(), old.mode(), old.themeId(),
                     old.checker(), p.advancementId(), p.curriculumRevision(), p.completed(), p.courseXml(),
-                    old.completedGoalCount(), old.notMetCheckCount());
+                    old.completedGoalCount(), old.notMetCheckCount(), old.autonomySession());
         }
         ReviewResult result;
         try {
@@ -1507,8 +1576,6 @@ public final class LoopHost implements ClientContext {
                                 "search provider health check failed: " + text));
                         return;
                     }
-                    autonomous(true);
-                    loop.resumeFromOwnerCommand();
                     if ("on".equals(action)) {
                         researchUnlocked = false;
                         researchUnitKey = "";
@@ -1519,6 +1586,9 @@ public final class LoopHost implements ClientContext {
                     } else {
                         lastWokenCourseKey = "";
                     }
+                    // 不能在这里先放行内脑:新自治会话的 token 要等服务器把 ack 落成 ACTIVE 后才签发。
+                    // 等 onCourseState 收到带 token 的 ACTIVE 镜像时再 resumeFromOwnerCommand。
+                    pendingActiveAction = action;
                     NumenNetwork.sendToServer(new AutonomousAckPayload(companion, p.requestId(), action, true, ""));
                 }));
             }
@@ -1528,8 +1598,10 @@ public final class LoopHost implements ClientContext {
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "PAUSED", s.themeId(),
                             s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
-                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount());
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "");
                 }
+                pendingActiveAction = "";
+                discardStaleAutonomyEvents();
                 lastWokenCourseKey = "";
                 guidanceDesk.suspend();
                 // pause 必须立即冻结 AgentLoop：取消当前 run、在飞工具与排队唤醒；
@@ -1542,8 +1614,10 @@ public final class LoopHost implements ClientContext {
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "STOPPED", s.themeId(),
                             s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
-                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount());
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "");
                 }
+                pendingActiveAction = "";
+                discardStaleAutonomyEvents();
                 courseClosing = false;
                 courseConfirmedInRun = false;
                 lastWokenCourseKey = "";
@@ -1553,6 +1627,14 @@ public final class LoopHost implements ClientContext {
             case "off" -> {
                 cancelGoalPlanning();
                 autonomous(false);
+                CourseStatePayload s = courseState;
+                if (s != null) {
+                    courseState = new CourseStatePayload(companion, s.worldKey(), "DISABLED", s.themeId(),
+                            s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "");
+                }
+                pendingActiveAction = "";
+                discardStaleAutonomyEvents();
                 loop.halt(HaltReason.OWNER_STOP);
             }
             default -> {
@@ -1671,7 +1753,7 @@ public final class LoopHost implements ClientContext {
     /** 切断后程序交出的回执:这一批已经作废,她仍必须知道切断前做了什么,所以作为一条事件进收件箱。 */
     private void receiptAfterCut(String program, String receipt) {
         loop.produce(List.of(NumenEvents.programStopped(clock.dayTime, program, Program.Outcome.messageOf(receipt),
-                System.currentTimeMillis())));
+                System.currentTimeMillis()).withAutonomySession(programs.scopeOf(program))));
     }
 
     // ---- 长期目标 ----
@@ -1690,7 +1772,14 @@ public final class LoopHost implements ClientContext {
     }
 
     public void clearGoal(String why) {
+        boolean hadGoal = goals.goal() != null;
         goals.clear(why);
+        // 主人清掉 Goal 也作废当前自治会话的已收/迟到产物;服务端 CLEARED 同时会把课程转入恢复态。
+        if (hadGoal && autonomous && autonomySessionNow() != null) {
+            closedAutonomySession = courseState.autonomySession();
+            discardStaleAutonomyEvents();
+            NumenNetwork.sendToServer(new AutonomyBoundaryPayload(companion, "goal_cleared"));
+        }
     }
 
     // ---- 整理与清空 ----

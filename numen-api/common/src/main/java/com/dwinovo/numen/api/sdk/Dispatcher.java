@@ -129,6 +129,12 @@ public final class Dispatcher {
      */
     public static void serve(String function, JsonObject args, NumenPlayer her, UUID companion, String callId,
                              Consumer<String> reply) {
+        serve(function, args, her, companion, callId, null, reply);
+    }
+
+    /** 同上;{@code autonomySession} 非空时这次调用派下的任务/程序结果都带自治来源。 */
+    public static void serve(String function, JsonObject args, NumenPlayer her, UUID companion, String callId,
+                             String autonomySession, Consumer<String> reply) {
         ApiFunction fn = ApiRegistry.function(function);
         if (fn == null || fn.side() != ApiFunction.Side.SERVER) {
             reply.accept(ApiReply.error(ErrorKind.NO_FUNCTION, "there is no API function " + function
@@ -139,7 +145,7 @@ public final class Dispatcher {
         if (values == null) {
             return;
         }
-        run(fn, () -> fn.invoke(new ServerCall(her, companion, fn, values, callId), values), her, callId, reply);
+        run(fn, () -> fn.invoke(new ServerCall(her, companion, fn, values, callId, autonomySession), values), her, callId, reply);
     }
 
     /** 这次调用写成脚本里的那一行:失败的下一步是同一行再来一次。 */

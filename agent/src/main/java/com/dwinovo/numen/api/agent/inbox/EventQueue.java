@@ -63,25 +63,42 @@ public final class EventQueue {
      * @param seq    服务端队列里的编号:这只同伴发出的第几条,不复用,面板据此认出"这条还排着"。不是从服务端队列里来的条目是 0
      * @param speaker 这是谁说的话,写给模型读的样子({@code player@短码 (名字)},名字可以没有);世界上的事、不是谁说的话是 null。
      *               随条目落盘、上线;{@code <query>} 上的说话人与记录里的 {@code from} 都从它来
+     * @param autonomySession 这条事件由哪一段自治工作产生:服务端签发的自治会话 token。{@code null} = 不是自治产物
+     *                        (主人输入、控制命令、世界/安全事实，或旧版本没有这个字段的条目)。只用于来源校验，
+     *                        不进入模型可见正文、不进聊天预览;随条目一起持久化和传输
      */
     public record Entry(String type, String text, long ts, boolean urgent, com.google.gson.JsonObject result,
-                        long seq, String speaker) {
+                        long seq, String speaker, String autonomySession) {
+
+        public Entry(String type, String text, long ts, boolean urgent, com.google.gson.JsonObject result,
+                     long seq, String speaker) {
+            this(type, text, ts, urgent, result, seq, speaker, null);
+        }
 
         public Entry(String type, String text, long ts, boolean urgent) {
-            this(type, text, ts, urgent, null, 0L, null);
+            this(type, text, ts, urgent, null, 0L, null, null);
         }
 
         public Entry(String type, String text, long ts, boolean urgent, com.google.gson.JsonObject result) {
-            this(type, text, ts, urgent, result, 0L, null);
+            this(type, text, ts, urgent, result, 0L, null, null);
         }
 
         /** 同一条,盖上服务端队列里的编号。 */
         public Entry withSeq(long next) {
-            return new Entry(type, text, ts, urgent, result, next, speaker);
+            return new Entry(type, text, ts, urgent, result, next, speaker, autonomySession);
         }
 
         private Entry withUrgent(boolean next) {
-            return new Entry(type, text, ts, next, result, seq, speaker);
+            return new Entry(type, text, ts, next, result, seq, speaker, autonomySession);
+        }
+
+        /** 同一条,加上自治来源标记;{@code token} 为空时不加。 */
+        public Entry withAutonomySession(String token) {
+            if (token == null || token.isBlank()) {
+                return autonomySession == null ? this : new Entry(type, text, ts, urgent, result, seq, speaker, null);
+            }
+            return token.equals(autonomySession) ? this
+                    : new Entry(type, text, ts, urgent, result, seq, speaker, token);
         }
 
         /** 说话人的身份({@code player@短码}),不带名字;不是谁说的话是 null。 */
@@ -104,6 +121,9 @@ public final class EventQueue {
             if (speaker != null) {
                 o.addProperty("speaker", speaker);
             }
+            if (autonomySession != null) {
+                o.addProperty("autonomy_session", autonomySession);
+            }
             return o;
         }
 
@@ -120,7 +140,8 @@ public final class EventQueue {
                     field(o, "ts") ? o.get("ts").getAsLong() : 0L,
                     o.has("urgent") && o.get("urgent").getAsBoolean(), null,
                     0L,
-                    field(o, "speaker") ? o.get("speaker").getAsString() : null);
+                    field(o, "speaker") ? o.get("speaker").getAsString() : null,
+                    field(o, "autonomy_session") ? o.get("autonomy_session").getAsString() : null);
         }
 
         private static boolean field(com.google.gson.JsonObject o, String key) {
@@ -555,6 +576,27 @@ public final class EventQueue {
     public List<Entry> clearInterrupted() {
         List<Entry> gone = entries.stream().filter(e -> EventTypes.get(e.type()).clearedByInterrupt()).toList();
         entries.removeAll(gone);
+        return gone;
+    }
+
+    /**
+     * 丢掉带自治来源标记、且该标记已不再有效的条目。没有标记的条目不碰:它们是主人输入、控制命令或世界/安全事实。
+     *
+     * <p>这是来源作废的唯一队列入口:它不认识时间、状态或条目类型,只认条目自己带的来源标记。
+     *
+     * @param valid 当前仍有效的自治会话 token 判断;空 token 不会进来
+     * @return 被丢掉的条目(可能带服务端编号,调用方负责一起交回服务端)
+     */
+    public List<Entry> discardScoped(java.util.function.Predicate<String> valid) {
+        List<Entry> gone = new ArrayList<>();
+        for (java.util.Iterator<Entry> it = entries.iterator(); it.hasNext(); ) {
+            Entry e = it.next();
+            String session = e.autonomySession();
+            if (session != null && !valid.test(session)) {
+                it.remove();
+                gone.add(e);
+            }
+        }
         return gone;
     }
 

@@ -9,6 +9,7 @@ import com.dwinovo.numen.api.network.NumenNetwork;
 import com.dwinovo.numen.api.network.payload.AutonomousAckPayload;
 import com.dwinovo.numen.api.network.payload.AutonomousCommandPayload;
 import com.dwinovo.numen.api.network.payload.AutonomousActionPayload;
+import com.dwinovo.numen.api.network.payload.AutonomyBoundaryPayload;
 import com.dwinovo.numen.api.platform.Services;
 import com.dwinovo.numen.api.program.ServerPrograms;
 import net.minecraft.commands.CommandSourceStack;
@@ -325,5 +326,23 @@ public final class AutonomousService {
 
     private static void dropPending(UUID companion) {
         PENDING.entrySet().removeIf(e -> e.getValue().companion().equals(companion));
+    }
+
+    /** 主人客户端按了停止:只轮换自治会话,不改模式、不加新的停牌。 */
+    public static void boundaryFromClient(AutonomyBoundaryPayload p, ServerPlayer player) {
+        MinecraftServer server = player.server;
+        CompanionRegistry.Entry entry = CompanionRegistry.get(server).find(p.companion());
+        if (entry == null || !entry.owner().equals(player.getUUID())) {
+            return;
+        }
+        CourseServer cs = CourseServer.find(server);
+        if (cs == null) {
+            return;
+        }
+        dropPending(p.companion());
+        cs.rotateAutonomySession(p.companion(), p.reason() == null || p.reason().isBlank()
+                ? "owner_stop" : p.reason());
+        Constants.LOG.info("[numen-autonomous] {} handled autonomy boundary {} from {}", entry.name(),
+                p.reason(), player.getName().getString());
     }
 }

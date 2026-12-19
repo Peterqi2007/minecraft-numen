@@ -11,8 +11,17 @@ import java.util.UUID;
 /** Server → Client: 课程与自主模式的只读镜像（{@code <course>}、修订号、模式）。事件只是通知，收到后以服务端状态为准。 */
 public record CourseStatePayload(UUID companion, String worldKey, String mode, String themeId, String checker,
                                  String currentMilestoneId, long curriculumRevision, boolean completed,
-                                 String courseXml, int completedGoalCount, int notMetCheckCount)
+                                 String courseXml, int completedGoalCount, int notMetCheckCount,
+                                 String autonomySession)
         implements NumenPayload {
+
+    /** 兼容旧调用点:没有自治会话 token。生产路径应显式传入服务端的 token。 */
+    public CourseStatePayload(UUID companion, String worldKey, String mode, String themeId, String checker,
+                              String currentMilestoneId, long curriculumRevision, boolean completed,
+                              String courseXml, int completedGoalCount, int notMetCheckCount) {
+        this(companion, worldKey, mode, themeId, checker, currentMilestoneId, curriculumRevision, completed,
+                courseXml, completedGoalCount, notMetCheckCount, "");
+    }
 
     public static final ResourceLocation ID = new ResourceLocation(Constants.MOD_ID, "course_state");
 
@@ -34,12 +43,13 @@ public record CourseStatePayload(UUID companion, String worldKey, String mode, S
         buf.writeUtf(courseXml == null ? "" : courseXml, 4096);
         buf.writeVarInt(completedGoalCount);
         buf.writeVarInt(notMetCheckCount);
+        buf.writeUtf(autonomySession == null ? "" : autonomySession, 64);
     }
 
     public static CourseStatePayload read(FriendlyByteBuf buf) {
         return new CourseStatePayload(buf.readUUID(), buf.readUtf(256), buf.readUtf(64), buf.readUtf(128),
                 buf.readUtf(64), buf.readUtf(256), buf.readVarLong(), buf.readBoolean(), buf.readUtf(4096),
-                buf.readVarInt(), buf.readVarInt());
+                buf.readVarInt(), buf.readVarInt(), buf.readUtf(64));
     }
 
     public static void handle(CourseStatePayload p) {

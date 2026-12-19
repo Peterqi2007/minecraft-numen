@@ -41,9 +41,16 @@ final class StubSeatWorld implements SeatWorld {
     volatile String state = "<runtime_state>idle</runtime_state>";
     volatile BodyTask task;
     volatile long gameTime = 100;
+    /** 测试用的自治来源校验;默认全放行。 */
+    volatile java.util.function.BiPredicate<UUID, String> scopeFilter = (companion, session) -> true;
     /** 同伴在名册上的名字;人的名字不在这里,在"见过的人"那本账里({@link #know})。 */
     final Map<UUID, String> names = new ConcurrentHashMap<>();
     final Programs programs = new Programs();
+
+    @Override
+    public boolean acceptsEventScope(UUID companion, String autonomySession) {
+        return scopeFilter.test(companion, autonomySession);
+    }
     private final Path dir;
     private final Engine engine;
     private Database database;

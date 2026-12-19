@@ -119,6 +119,11 @@ public final class CourseServer {
             } else if (state.mode == CourseMode.STOPPED) {
                 Autonomy.setMode(companion, AutonomyMode.STOPPED);
             }
+            // 作用域不变量:非 ACTIVE 一律没有可用的自治会话;重启时 ACTIVE 已降为恢复态。
+            if (state.mode != CourseMode.ACTIVE && !state.autonomySession.isBlank()) {
+                state.autonomySession = "";
+                store.save(state);
+            }
             states.put(companion, state);
         }
     }
@@ -320,6 +325,7 @@ public final class CourseServer {
             // 主题下全部完成：保留已确认状态，暂停自动推进，等待主人选择新主题或恢复。
             next.mode = CourseMode.PAUSED;
         }
+        normalizeAutonomyScope(next, snapshot.mode);
         String message = nextMilestone.isBlank()
                 ? "Milestone confirmed; this theme has no unfinished milestones left, so autonomous progress is paused."
                 : "Milestone confirmed. The next milestone is " + nextMilestone + ".";
@@ -407,6 +413,68 @@ public final class CourseServer {
         };
     }
 
+    /**
+     * 维护作用域不变量:非 ACTIVE 清空;进入 ACTIVE 时若原来不是 ACTIVE 或没有 token 就签发新的。
+     * ACTIVE→ACTIVE 的普通更新(例如 Goal 判定、里程碑确认)保留原 token,不偷偷开启新会话。
+     */
+    private static void normalizeAutonomyScope(CourseState next, CourseMode previousMode) {
+        if (next.mode != CourseMode.ACTIVE) {
+            next.autonomySession = "";
+        } else if (previousMode != CourseMode.ACTIVE
+                || next.autonomySession == null || next.autonomySession.isBlank()) {
+            next.autonomySession = UUID.randomUUID().toString();
+        }
+    }
+
+    /** 这个 token 是不是这只同伴此刻有效的自治会话。没有标记的事件不调用这里。 */
+    public boolean acceptsAutonomyScope(UUID companion, String session) {
+        if (session == null || session.isBlank()) {
+            return true;
+        }
+        CourseState state = state(companion);
+        return state.mode == CourseMode.ACTIVE && session.equals(state.autonomySession);
+    }
+
+    /** 这只同伴此刻的自治会话 token;不是 ACTIVE 或没开是空串。 */
+    public String autonomySession(UUID companion) {
+        CourseState state = state(companion);
+        return state.mode == CourseMode.ACTIVE ? state.autonomySession : "";
+    }
+
+    /**
+     * 主人在 ACTIVE 自治会话中按了停止:保留模式与原生停牌,但旧会话的产物一律作废。
+     * 换一个新 token,让之后的自治工作(如果还能开始)有可用的新会话,不会重新接受旧 token 的事件。
+     */
+    public void rotateAutonomySession(UUID companion, String reason) {
+        synchronized (stateLock) {
+            CourseState state = state(companion);
+            if (state.mode != CourseMode.ACTIVE) {
+                return;
+            }
+            CourseState next = copy(state);
+            next.autonomySession = UUID.randomUUID().toString();
+            states.put(companion, next);
+            store.save(next);
+            pushState(companion);
+            Constants.LOG.info("[numen-course] {} rotated the autonomy session ({})", companion, reason);
+        }
+    }
+
+    /** 非 ACTIVE 状态不该带 token;删除当前主题等管理动作强制收口,防止旧来源继续有效。 */
+    private void closeStaleAutonomyScope(UUID companion, String reason) {
+        synchronized (stateLock) {
+            CourseState state = state(companion);
+            if (state.mode != CourseMode.ACTIVE && !state.autonomySession.isBlank()) {
+                CourseState next = copy(state);
+                next.autonomySession = "";
+                states.put(companion, next);
+                store.save(next);
+                pushState(companion);
+                Constants.LOG.info("[numen-course] {} closed a stale autonomy session ({})", companion, reason);
+            }
+        }
+    }
+
     /** 设置课程/自主模式并持久化；内存立即可见。 */
     public CourseState setMode(UUID companion, CourseMode mode) {
         synchronized (stateLock) {
@@ -416,6 +484,7 @@ public final class CourseServer {
             if (mode == CourseMode.ACTIVE) {
                 ensureMilestoneLocked(next, companion);
             }
+            normalizeAutonomyScope(next, state.mode);
             states.put(companion, next);
             Autonomy.setMode(companion, autonomyOf(mode));
             store.save(next);
@@ -431,6 +500,7 @@ public final class CourseServer {
             if (mode == CourseMode.ACTIVE) {
                 ensureMilestoneLocked(next, companion);
             }
+            normalizeAutonomyScope(next, state.mode);
             states.put(companion, next);
             Autonomy.setMode(companion, autonomyOf(mode));
             store.save(next);
@@ -480,6 +550,7 @@ public final class CourseServer {
             next.currentMilestoneId = next.checker == Checker.ADVANCEMENT
                     ? nextMilestone(companion, themeId) : "";
             next.curriculumRevision++;
+            normalizeAutonomyScope(next, state(companion).mode);
             states.put(companion, next);
             store.save(next);
             pushState(companion);
@@ -500,7 +571,7 @@ public final class CourseServer {
         boolean done = !state.currentMilestoneId.isBlank() && advancementDone(companion, state.currentMilestoneId);
         NumenNetwork.sendToPlayer(owner, new CourseStatePayload(companion, worldKey, state.mode.name(),
                 state.themeId, state.checker.name(), state.currentMilestoneId, state.curriculumRevision, done,
-                courseXml(companion), state.completedGoalCount, state.notMetCheckCount));
+                courseXml(companion), state.completedGoalCount, state.notMetCheckCount, state.autonomySession));
     }
 
     /** 服务端每刻调一次；每 100 刻(5 秒)静默检查一次已加载的活跃成就课程，发现 isDone() 未申报就推镜像。 */
@@ -583,7 +654,14 @@ public final class CourseServer {
                 }
                 case "updateTheme" -> themes.updateCustom(str(body, "id"), str(body, "name"),
                         str(body, "description"), checkerOrNull(body.get("checker")), autonomousOn);
-                case "deleteTheme" -> themes.deleteCustom(str(body, "id"), autonomousOn);
+                case "deleteTheme" -> {
+                    String id = str(body, "id");
+                    boolean current = id.equals(state.themeId);
+                    themes.deleteCustom(id, autonomousOn);
+                    if (current) {
+                        closeStaleAutonomyScope(companion, "current theme deleted");
+                    }
+                }
                 case "selectTheme" -> {
                     String themeId = str(body, "themeId");
                     Checker checker = checkerOrNull(body.get("checker"));
@@ -670,6 +748,7 @@ public final class CourseServer {
                 CourseState next = copy(state);
                 next.currentGoalId = "goal-" + sequence;
                 next.curriculumRevision++;
+                normalizeAutonomyScope(next, state.mode);
                 states.put(companion, next);
                 store.save(next);
                 pushState(companion);
@@ -687,6 +766,7 @@ public final class CourseServer {
                 next.currentGoalId = "";
                 next.mode = CourseMode.PAUSED_RECOVERY;
                 next.curriculumRevision++;
+                normalizeAutonomyScope(next, state.mode);
                 states.put(companion, next);
                 Autonomy.setMode(companion, AutonomyMode.PAUSED_RECOVERY);
                 store.save(next);
@@ -708,6 +788,7 @@ public final class CourseServer {
                     switchGoalTheme(next);
                 }
             }
+            normalizeAutonomyScope(next, state.mode);
             states.put(companion, next);
             store.save(next);
             pushState(companion);
@@ -772,6 +853,7 @@ public final class CourseServer {
             if (state.mode == CourseMode.ACTIVE) {
                 CourseState next = copy(state);
                 next.mode = CourseMode.PAUSED_RECOVERY;
+                normalizeAutonomyScope(next, state.mode);
                 states.put(companion, next);
                 Autonomy.setMode(companion, AutonomyMode.PAUSED_RECOVERY);
                 store.save(next);

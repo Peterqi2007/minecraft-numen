@@ -92,6 +92,8 @@ public abstract class TaskRecord<V> {
     private ApiFunction function;
     /** 这件活此刻对着哪只实体动手(打、用);没有是 null。 */
     private UUID engaged;
+    /** 派它的自治会话;普通任务(手动/外部/测试)是 null。只随结果事件回传,不参与模型可见文本。 */
+    private String autonomySession;
 
     protected TaskRecord(String toolName, String toolCallId, long deadlineGameTime) {
         this.id = ID_SOURCE.incrementAndGet();
@@ -103,6 +105,22 @@ public abstract class TaskRecord<V> {
     /** 一次 API 调用派下的活:名字是那个函数的全名,调用 id 是那次调用的。 */
     protected TaskRecord(ServerCall call, long deadlineGameTime) {
         this(call.fn(), call.callId(), deadlineGameTime);
+        this.autonomySession = call.autonomySession();
+    }
+
+    /** 这件活属于自己的哪个自治会话;普通任务是 null。 */
+    public final String autonomySession() {
+        return autonomySession;
+    }
+
+    /** 父子任务共用来源:子记录默认跟进派它的父记录所属的自治会话。 */
+    protected final void inheritAutonomySession(TaskRecord<?> parent) {
+        this.autonomySession = parent == null ? null : parent.autonomySession;
+    }
+
+    /** 由一次服务端调用直接构造、却不走 {@code super(ServerCall,...)} 的子类用它继承来源。 */
+    protected final void inheritAutonomySession(ServerCall call) {
+        this.autonomySession = call == null ? null : call.autonomySession();
     }
 
     public final long getId() { return id; }

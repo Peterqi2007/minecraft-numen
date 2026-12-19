@@ -324,7 +324,8 @@ final class CompanionBrain {
                     default -> "failed";
                 };
                 com.dwinovo.numen.api.event.NumenEvents.taskFinished(
-                        companion, rec.publicId(), rec.getToolName(), status, result, rec.function());
+                        companion, rec.publicId(), rec.getToolName(), status, result, rec.function(),
+                        rec.autonomySession());
                 continue;
             }
             rec.reply().accept(result);

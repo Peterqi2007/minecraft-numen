@@ -54,4 +54,18 @@ class CourseRulesTest {
         assertNull(CourseRules.precheck(state(), "minecraft:story/iron_tools", 3, true, true).result());
         assertEquals(ReviewResult.STALE, CourseRules.precheck(state(), "", 3, true, true).result());
     }
+
+    @Test
+    void anAutonomySessionSurvivesTheCourseFileRoundTrip() {
+        CourseState s = state();
+        s.mode = CourseMode.ACTIVE;
+        s.autonomySession = "session-7";
+        CourseState back = CourseState.fromJson(s.toJson(), "w", s.companion());
+        assertEquals("session-7", back.autonomySession);
+
+        com.google.gson.JsonObject legacy = s.toJson();
+        legacy.remove("autonomySession");
+        assertEquals("", CourseState.fromJson(legacy, "w", s.companion()).autonomySession,
+                "old course files read as a closed scope");
+    }
 }

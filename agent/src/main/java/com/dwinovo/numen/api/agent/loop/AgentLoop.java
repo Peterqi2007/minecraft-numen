@@ -80,6 +80,8 @@ public final class AgentLoop {
     private Consumer<String> aside;
     /** 自主模式 owner guidance 的旁路端口;没有人接线就是 None。 */
     private GuidancePort guidance = GuidancePort.NONE;
+    /** 自治来源标记是否仍然有效:参数是条目带来的自治会话 token;没有标记的条目不问这里。 */
+    private java.util.function.Predicate<String> scopeGate = session -> true;
 
     /**
      * @param name       日志里认这只同伴用的名字
@@ -114,6 +116,20 @@ public final class AgentLoop {
         this.guidance = port == null ? GuidancePort.NONE : port;
     }
 
+    /**
+     * 接上自治来源校验:宿主用它把已经关闭的自治会话产生的带标记条目挡在收件箱外。
+     * 没有标记的条目(主人输入、控制命令、世界/安全事实)永远不进这里。
+     */
+    public void scopeGate(java.util.function.Predicate<String> valid) {
+        this.scopeGate = valid == null ? session -> true : valid;
+    }
+
+    /** 这一条能不能收:无来源标记的一律收;有标记的问宿主该会话是否仍然有效。 */
+    private boolean scopeAllowed(EventQueue.Entry entry) {
+        String session = entry.autonomySession();
+        return session == null || scopeGate.test(session);
+    }
+
     // ---- 输入 ----
 
     /**
@@ -123,7 +139,7 @@ public final class AgentLoop {
     public void produce(List<EventQueue.Entry> entries) {
         long now = host.now();
         host.send(entries.stream().map(e -> e.ts() > 0 ? e : new EventQueue.Entry(e.type(), e.text(), now, e.urgent(),
-                e.result(), e.seq(), e.speaker())).toList());
+                e.result(), e.seq(), e.speaker(), e.autonomySession())).toList());
     }
 
     /**
@@ -141,12 +157,18 @@ public final class AgentLoop {
         boolean ownerSpoke = false;
         boolean urgent = false;
         List<Queued> queued = new ArrayList<>();
+        List<EventQueue.Entry> ignored = new ArrayList<>();
         for (EventQueue.Entry e : entries) {
             if (e.text() == null || e.text().isBlank()) {
                 continue;
             }
+            if (!scopeAllowed(e)) {
+                AiLog.LOG.info("[numen-entity#{}] ignored {} from a closed autonomy session", name, e.type());
+                ignored.add(e);
+                continue;
+            }
             boolean asUrgent = inbox.accept(e.ts() > 0 ? e : new EventQueue.Entry(e.type(), e.text(), now, e.urgent(),
-                    e.result(), e.seq(), e.speaker()));
+                    e.result(), e.seq(), e.speaker(), e.autonomySession()));
             AiLog.LOG.info("[numen-entity#{}] queued {}{} ({} chars)", name, e.type(), asUrgent ? " URGENT" : "",
                     e.text().length());
             queued.add(new Queued(e, asUrgent));
@@ -156,6 +178,10 @@ public final class AgentLoop {
         // 转给工具口可能让这一批当场结算、调下一次模型,那之后就不是它的事了
         for (int i = 0; i < queued.size() && toolsRunning(); i++) {
             tools.arrived(queued.get(i).entry(), queued.get(i).urgent());
+        }
+        // 服务端应该已经在入库/快照处拦下它们;若客户端先走一步收到,也要把它们从服务端队列里去掉
+        if (!ignored.isEmpty()) {
+            transcript.consumed(EventQueue.seqsOf(ignored));
         }
         if (ownerSpoke) {
             release(Hold.Release.OWNER_SPOKE);
@@ -175,10 +201,30 @@ public final class AgentLoop {
         if (entry == null || entry.text() == null || entry.text().isBlank()) {
             return;
         }
+        if (!scopeAllowed(entry)) {
+            AiLog.LOG.info("[numen-entity#{}] ignored {} from a closed autonomy session", name, entry.type());
+            return;
+        }
         long now = host.now();
         inbox.accept(entry.ts() > 0 ? entry : new EventQueue.Entry(entry.type(), entry.text(), now,
-                entry.urgent(), entry.result(), entry.seq(), entry.speaker()));
+                entry.urgent(), entry.result(), entry.seq(), entry.speaker(), entry.autonomySession()));
         pump();
+    }
+
+    /**
+     * 把这批已经收进来、但来源作用域已经失效的自治条目立即作废,并像 halt 一样把服务端编号交回去。
+     * 没有标记的条目(主人输入、控制命令、世界/安全事实)原样留着。
+     *
+     * @return 被作废的条目
+     */
+    public List<EventQueue.Entry> discardInvalidScopedEvents() {
+        List<EventQueue.Entry> gone = inbox.discardScoped(scopeGate);
+        if (!gone.isEmpty()) {
+            transcript.consumed(EventQueue.seqsOf(gone));
+            AiLog.LOG.info("[numen-entity#{}] discarded {} queued events of closed autonomy session(s)",
+                    name, gone.size());
+        }
+        return gone;
     }
 
     /**

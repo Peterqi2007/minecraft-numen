@@ -556,4 +556,35 @@ class EventQueueTest {
         assertEquals(java.util.Arrays.asList("player@ab12cd", null), q.entries().stream().map(EventQueue.Entry::speakerId).toList());
         assertEquals("player@ab12cd", q.chatPreview().get(0).speaker());
     }
+
+    @Test
+    void anAutonomyScopeSurvivesJsonAndEveryCopyOfTheEntry() {
+        EventQueue.Entry scoped = new EventQueue.Entry(EventTypes.TASK_FINISHED,
+                "<event kind=\"task_finished\">old</event>", T0, false, null, 7L, null, "session-7");
+
+        EventQueue.Entry json = EventQueue.Entry.fromJson(scoped.toJson());
+        assertEquals("session-7", json.autonomySession());
+        assertEquals("session-7", scoped.withSeq(8L).autonomySession());
+        assertEquals("session-7", EventQueue.effective(scoped).autonomySession(),
+                "urgency promotion must not drop the scope");
+        assertEquals("session-8", scoped.withAutonomySession("session-8").autonomySession());
+        assertEquals("session-8", scoped.withAutonomySession("session-8").withSeq(9L).autonomySession());
+    }
+
+    @Test
+    void discardingClosedScopeEventsLeavesOwnerInputAndWorldFactsAlone() {
+        EventQueue q = fresh();
+        q.accept(new EventQueue.Entry(EventTypes.TASK_FINISHED, "<event kind=\"task_finished\">old</event>",
+                T0, false, null, 1L, null, "closed"));
+        q.accept(new EventQueue.Entry(EventTypes.QUERY, "do something", T0, true, null, 2L, "player@aa", null));
+        q.accept(new EventQueue.Entry(EventTypes.OWNER_HURT, "<event kind=\"owner_hurt\">hurt</event>",
+                T0, true, null, 3L, null, null));
+
+        List<EventQueue.Entry> gone = q.discardScoped("current"::equals);
+
+        assertEquals(List.of(1L), gone.stream().map(EventQueue.Entry::seq).toList());
+        assertEquals(List.of(EventTypes.QUERY, EventTypes.OWNER_HURT),
+                q.entries().stream().map(EventQueue.Entry::type).toList());
+        assertTrue(q.entries().stream().allMatch(e -> e.autonomySession() == null));
+    }
 }

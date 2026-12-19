@@ -459,7 +459,8 @@ final class SeatConnection {
     private JsonElement run(RpcPeer.Incoming in) throws Exception {
         Seat seat = seat(in);
         ProgramResult result = seat.run(this, Params.string(in.params(), "program"),
-                Params.requiredInteger(in.params(), "generation"), Params.string(in.params(), "code"));
+                Params.requiredInteger(in.params(), "generation"), Params.string(in.params(), "code"),
+                Params.optionalString(in.params(), "autonomy_session"));
         return result.toJson();
     }
 

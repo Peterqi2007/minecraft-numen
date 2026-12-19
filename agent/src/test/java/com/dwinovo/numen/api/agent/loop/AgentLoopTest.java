@@ -1333,4 +1333,56 @@ class AgentLoopTest extends LoopHarness {
             assertEquals(2L, model.lastRunId);
         }
     }
+
+    // ---- 自治来源作用域 ----
+
+    @Nested
+    class AutonomyScopes {
+
+        @Test
+        void aScopedArrivalFromAClosedSessionDoesNotWakeOrBelongToThisRun() {
+            loop.scopeGate("live"::equals);
+
+            loop.arrived(List.of(
+                    new EventQueue.Entry(EventTypes.TASK_FINISHED,
+                            "<event kind=\"task_finished\">old result</event>", T0, true, null, 1L, null, "closed"),
+                    new EventQueue.Entry(EventTypes.QUERY, EventQueue.query("do it", 0L,
+                            "player@000001 (Owner)"), T0, true, null, 2L, "player@000001 (Owner)", null)));
+
+            assertEquals(1, model.calls.size(), "the owner's words still start a run");
+            String injected = model.last().lastUser();
+            assertTrue(injected.contains("do it"), injected);
+            assertFalse(injected.contains("old result"), "the closed session event is not delivered");
+            assertTrue(consumedSeqs.contains(1L), "its server sequence is handed back");
+        }
+
+        @Test
+        void discardingClosedScopeEntriesKeepsTheOwnerAndWorldFacts() {
+            loop.scopeGate("live"::equals);
+            EventQueue.Entry old = new EventQueue.Entry(EventTypes.TASK_FINISHED, "<event>old</event>",
+                    T0, false, null, 11L, null, "closed");
+            EventQueue.Entry query = new EventQueue.Entry(EventTypes.QUERY, EventQueue.query("hi", 0L,
+                    "player@000001 (Owner)"), T0, true, null, 12L, "player@000001 (Owner)", null);
+            inbox.accept(old);
+            inbox.accept(query);
+
+            loop.scopeGate(s -> s.equals("another"));
+            List<EventQueue.Entry> gone = loop.discardInvalidScopedEvents();
+
+            assertEquals(List.of(old), gone, "only the closed-scope entry is discarded");
+            assertEquals(List.of(query), inbox.entries());
+            assertEquals(List.of(11L), consumedSeqs);
+        }
+
+        @Test
+        void aCourseWakeWithAClosedScopeIsIgnored() {
+            loop.scopeGate("live"::equals);
+
+            loop.wakeForCourse(new EventQueue.Entry(EventTypes.COURSE, "<event kind=\"course\">old</event>",
+                    T0, true, null, 0L, null, "closed"));
+
+            assertTrue(model.calls.isEmpty());
+            assertTrue(inbox.isEmpty());
+        }
+    }
 }

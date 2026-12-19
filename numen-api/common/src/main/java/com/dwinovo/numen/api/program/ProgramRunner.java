@@ -23,6 +23,15 @@ public interface ProgramRunner {
     void run(UUID companion, String programId, String code, Modules modules,
              Consumer<Program.Outcome> done);
 
+    /**
+     * 跑一段带自治来源的程序;{@code autonomySession} 为空等同于普通程序。
+     * 默认实现忽略来源,供没有课程服务的嵌入方/测试使用;产品实现必须把来源传给任务记录与结果事件。
+     */
+    default void run(UUID companion, String programId, String code, Modules modules, String autonomySession,
+                     Consumer<Program.Outcome> done) {
+        run(companion, programId, code, modules, done);
+    }
+
     /** 叫这段程序停在调用之间:{@code why} 是给模型的原因(主人开口、来了急件)。 */
     void interrupt(UUID companion, String programId, String why);
 

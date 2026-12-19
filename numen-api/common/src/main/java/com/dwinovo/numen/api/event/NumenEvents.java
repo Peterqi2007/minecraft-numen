@@ -242,12 +242,19 @@ public final class NumenEvents {
      *  @param fn 派它的 API 函数,值按它的返回类型写;不出自 API 函数的是 null */
     public static void taskFinished(NumenPlayer companion, String taskId, String tool,
                                     String status, TaskResult result, com.dwinovo.numen.api.sdk.ApiFunction fn) {
+        taskFinished(companion, taskId, tool, status, result, fn, null);
+    }
+
+    /** 同上;自治作用域下的任务把它的会话 token 一并带上,供队列按来源校验。 */
+    public static void taskFinished(NumenPlayer companion, String taskId, String tool,
+                                    String status, TaskResult result, com.dwinovo.numen.api.sdk.ApiFunction fn,
+                                    String autonomySession) {
         Map<String, String> attrs = new LinkedHashMap<>();
         attrs.put(TASK_ID, taskId);
         attrs.put("task", tool);
         attrs.put(STATUS, status);
         emit(companion, EventTypes.TASK_FINISHED, attrs, result.message(), !"stopped".equals(status),
-                com.dwinovo.numen.api.sdk.Dispatcher.ended(result, fn));
+                com.dwinovo.numen.api.sdk.Dispatcher.ended(result, fn), autonomySession);
         // 收尾归了程序还是进了收件箱,插件都在这一处听见一次
         CompanionEvents.fire(CompanionEvent.TASK_FINISHED,
                 new CompanionEvent.TaskFinished(companion, taskId, tool, status, result.message()));
@@ -261,7 +268,14 @@ public final class NumenEvents {
      * @param receipt 回执的文字(服务端写的那一份)
      */
     public static EventQueue.Entry programStopped(long dayTime, String program, String receipt, long now) {
-        return entry(dayTime, EventTypes.PROGRAM_STOPPED, Map.of("program", program), receipt, now, false);
+        return programStopped(dayTime, program, receipt, now, null);
+    }
+
+    /** 同上;程序由自治工作启动时带上它的会话 token。 */
+    public static EventQueue.Entry programStopped(long dayTime, String program, String receipt, long now,
+                                                 String autonomySession) {
+        return entry(dayTime, EventTypes.PROGRAM_STOPPED, Map.of("program", program), receipt, now, false)
+                .withAutonomySession(autonomySession);
     }
 
     /** 服务端发出的每一条事件先交给它们:在服务端跑的程序等它派的活的收尾、也据此判断要不要停({@code ServerPrograms})。 */
@@ -364,16 +378,24 @@ public final class NumenEvents {
      */
     public static void emit(NumenPlayer companion, String type, Map<String, String> attrs,
                             String text, boolean urgent) {
-        emit(companion, type, attrs, text, urgent, null);
+        emit(companion, type, attrs, text, urgent, null, null);
     }
 
     /** 同上,条目另带一件身体活的结果({@link EventQueue.Entry#result})。 */
     private static void emit(NumenPlayer companion, String type, Map<String, String> attrs,
                              String text, boolean urgent, com.google.gson.JsonObject result) {
+        emit(companion, type, attrs, text, urgent, result, null);
+    }
+
+    /** 同上;带自治来源时给条目打上来源标记。 */
+    private static void emit(NumenPlayer companion, String type, Map<String, String> attrs,
+                             String text, boolean urgent, com.google.gson.JsonObject result,
+                             String autonomySession) {
         MinecraftServer server = companion.level().getServer();
         EventQueue.Entry plain = entry(server.overworld().getDayTime(), type, attrs, text,
                 System.currentTimeMillis(), urgent);
-        EventQueue.Entry entry = new EventQueue.Entry(plain.type(), plain.text(), plain.ts(), plain.urgent(), result);
+        EventQueue.Entry entry = new EventQueue.Entry(plain.type(), plain.text(), plain.ts(), plain.urgent(), result)
+                .withAutonomySession(autonomySession);
         UUID uuid = companion.getUUID();
         boolean taken = false;
         for (Watcher watcher : WATCHERS) {

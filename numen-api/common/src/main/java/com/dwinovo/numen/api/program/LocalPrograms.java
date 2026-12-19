@@ -31,6 +31,12 @@ public final class LocalPrograms implements ProgramRunner {
     @Override
     public void run(UUID companion, String programId, String code, Modules modules,
                     Consumer<Program.Outcome> done) {
+        run(companion, programId, code, modules, null, done);
+    }
+
+    @Override
+    public void run(UUID companion, String programId, String code, Modules modules, String autonomySession,
+                    Consumer<Program.Outcome> done) {
         CompanionRegistry.Entry entry = CompanionRegistry.get(server).find(companion);
         if (entry == null) {
             done.accept(Program.Outcome.refused("companion not found (never summoned, or its data is gone)"));
@@ -42,7 +48,7 @@ public final class LocalPrograms implements ProgramRunner {
             return;
         }
         ServerPrograms.run(her, companion, entry.owner(),
-                new ServerPrograms.Request(programId, code, modules, true),
+                new ServerPrograms.Request(programId, code, modules, true, autonomySession),
                 transport, CallObserver.NONE, done);
     }
 

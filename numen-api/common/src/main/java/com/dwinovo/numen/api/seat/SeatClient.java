@@ -158,10 +158,22 @@ public final class SeatClient {
      * @param program    这段程序的编号,在这只同伴的座位上不重
      */
     public CompletableFuture<ProgramResult> run(UUID companion, long generation, String program, String code) {
+        return run(companion, generation, program, code, null);
+    }
+
+    /**
+     * 跑一段程序;{@code autonomySession} 非空时声明它属于哪个自治会话,服务端会校验该会话仍然有效并在迟到收尾上保留来源。
+     * 普通手动/外部程序传 null。
+     */
+    public CompletableFuture<ProgramResult> run(UUID companion, long generation, String program, String code,
+                                                String autonomySession) {
         JsonObject extra = new JsonObject();
         extra.addProperty("generation", generation);
         extra.addProperty("program", program);
         extra.addProperty("code", code);
+        if (autonomySession != null && !autonomySession.isBlank()) {
+            extra.addProperty("autonomy_session", autonomySession);
+        }
         return call(SeatMethods.PROGRAM_RUN, companion, extra).thenApply(ProgramResult::fromJson);
     }
 

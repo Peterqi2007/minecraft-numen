@@ -31,6 +31,11 @@ public final class CourseState {
     public LastConfirmedReview lastConfirmedReview;
     /** 当前开放主题 Goal 的稳定身份（只用于事件幂等，不是任务账本）。 */
     public String currentGoalId = "";
+    /**
+     * 当前自治会话的作用域 token。服务端签发;不变量:只有 mode=ACTIVE 时允许非空。
+     * 自治产生的队列事件和迟到结果都带它;旧 token 在关闭或轮换后永久失效。不是任务账本、不参与模型上下文。
+     */
+    public String autonomySession = "";
 
     public static CourseState fresh(String worldKey, UUID companion) {
         CourseState s = new CourseState();
@@ -63,6 +68,7 @@ public final class CourseState {
         o.addProperty("curriculumRevision", curriculumRevision);
         o.addProperty("lastAppliedVerdictRevision", lastAppliedVerdictRevision);
         o.addProperty("currentGoalId", currentGoalId);
+        o.addProperty("autonomySession", autonomySession);
         if (lastConfirmedReview != null) {
             JsonObject r = new JsonObject();
             r.addProperty("advancementId", lastConfirmedReview.advancementId);
@@ -99,6 +105,7 @@ public final class CourseState {
         s.curriculumRevision = num(o, "curriculumRevision", 0);
         s.lastAppliedVerdictRevision = num(o, "lastAppliedVerdictRevision", 0);
         s.currentGoalId = str(o, "currentGoalId");
+        s.autonomySession = str(o, "autonomySession");
         if (o.has("lastConfirmedReview") && o.get("lastConfirmedReview").isJsonObject()) {
             JsonObject r = o.getAsJsonObject("lastConfirmedReview");
             LastConfirmedReview l = new LastConfirmedReview();

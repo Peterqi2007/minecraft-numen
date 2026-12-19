@@ -37,6 +37,7 @@ public final class BuildTaskRecord extends TaskRecord<BuildCompanionTask.Placed>
     /** 一次调用派的活:名字与调用 id 取自那次调用。 */
     public BuildTaskRecord(ServerCall call, long deadlineGameTime, List<Target> targets, boolean consumeMaterials) {
         this(call.fn(), call.callId(), deadlineGameTime, targets, consumeMaterials);
+        inheritAutonomySession(call);
     }
 
     /**

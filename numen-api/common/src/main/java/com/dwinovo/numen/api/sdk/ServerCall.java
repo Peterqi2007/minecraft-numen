@@ -45,13 +45,16 @@ public final class ServerCall {
     private final ApiFunction function;
     private final FnArgs args;
     private final String callId;
+    /** 这次调用属于哪个自治会话;null = 普通调用。 */
+    private final String autonomySession;
 
-    ServerCall(NumenPlayer her, UUID companion, ApiFunction function, FnArgs args, String callId) {
+    ServerCall(NumenPlayer her, UUID companion, ApiFunction function, FnArgs args, String callId, String autonomySession) {
         this.her = her;
         this.companion = companion;
         this.function = function;
         this.args = args;
         this.callId = callId;
+        this.autonomySession = autonomySession == null || autonomySession.isBlank() ? null : autonomySession;
     }
 
     /** 这具身体。 */
@@ -67,6 +70,11 @@ public final class ServerCall {
     /** 这次调用的 id:派下的活要跟着它。 */
     public String callId() {
         return callId;
+    }
+
+    /** 这次调用所属的自治会话;普通调用是 null。 */
+    public String autonomySession() {
+        return autonomySession;
     }
 
     /** 调的函数的全名:{@code plugin.work.dig};派下的活、回执都这样叫它。 */

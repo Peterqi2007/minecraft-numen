@@ -8,6 +8,7 @@ import com.dwinovo.numen.api.db.Engine;
 import com.dwinovo.numen.mcp.rpc.RpcException;
 import com.google.gson.JsonObject;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -71,12 +72,50 @@ class QueueSeatTest {
         return new EventQueue.Entry(EventTypes.TASK_FINISHED, "<event>" + text + "</event>", 5L, false);
     }
 
+    private static EventQueue.Entry scoped(String text, String session) {
+        return new EventQueue.Entry(EventTypes.TASK_FINISHED, "<event>" + text + "</event>", 5L, false,
+                null, 0L, null, session);
+    }
+
     private static List<String> texts(List<SeatEvent> queue) {
         return queue.stream().map(SeatEvent::text).toList();
     }
 
     private static List<JsonObject> row(String said) {
         return new Rows.Writer("t").write(new ConvoState.Msg.User("<query>" + said + "</query>"));
+    }
+
+    @Test
+    void scopedEventsAreDroppedAtReconnectWhenTheirSessionIsNoLongerAccepted() throws Exception {
+        wire(Engine.SQLITE);
+        world.scopeFilter = (who, session) -> true;
+        List<SeatEvent> arrived = new CopyOnWriteArrayList<>();
+        get(pipe.client().open(HER));
+        pipe.client().onEvent(arrived::add);
+        seats.publish(HER, scoped("old", "dead-session"));
+        seats.publish(HER, entry("plain"));
+        await(() -> arrived.size() == 2);
+
+        world.scopeFilter = (who, session) -> "live-session".equals(session);
+        Opened opened = get(pipe.client().open(HER));
+
+        assertEquals(List.of("<event>plain</event>"), texts(opened.queue()),
+                "a closed-scope event is gone; an unmarked event stays");
+        Opened again = get(pipe.client().open(HER));
+        assertEquals(List.of("<event>plain</event>"), texts(again.queue()),
+                "the stale row was consumed, not merely hidden on the wire");
+    }
+
+    @Test
+    void newEventsFromAClosedScopeAreNotStored() throws Exception {
+        wire(Engine.SQLITE);
+        world.scopeFilter = (who, session) -> "live-session".equals(session);
+
+        seats.publish(HER, scoped("old", "dead-session"));
+        seats.publish(HER, entry("plain"));
+        Opened opened = get(pipe.client().open(HER));
+
+        assertEquals(List.of("<event>plain</event>"), texts(opened.queue()));
     }
 
     @ParameterizedTest

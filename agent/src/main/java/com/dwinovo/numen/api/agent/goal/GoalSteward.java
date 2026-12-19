@@ -53,6 +53,21 @@ public final class GoalSteward {
     private Consumer<GoalVerdict> verdicts = v -> {};
     /** 在飞的评估;{@code null} = 没在判。开了新 run、被切断、换了目标都作废它。 */
     private CancelToken judging;
+    /**
+     * 这个目标是不是自治课程产生的:是的话记着它所属的自治会话 token;手动 Goal 是 null。
+     * 只给目标续跑条目打来源标记,正文与判定不受影响。
+     */
+    private String autonomySession;
+
+    /** 改绑这个目标所属的自治会话(只有自治课程 Goal 才有);手动 Goal 传 null。 */
+    public void bindAutonomySession(String session) {
+        this.autonomySession = session == null || session.isBlank() ? null : session;
+    }
+
+    /** 这个目标当前的自治来源;没有绑定是 null。 */
+    public String autonomySession() {
+        return autonomySession;
+    }
 
     /**
      * @param name             日志里认这只同伴用的名字
@@ -89,6 +104,7 @@ public final class GoalSteward {
     public void restore(GoalState restored) {
         cancelJudging();
         goal = restored;
+        autonomySession = null;
     }
 
     /**
@@ -99,6 +115,7 @@ public final class GoalSteward {
      */
     public boolean set(GoalState next) {
         cancelJudging();   // 判的是上一个目标
+        autonomySession = null;
         goal = next;
         goalGeneration++;
         status(next.objective(), false, null, true);
@@ -129,6 +146,7 @@ public final class GoalSteward {
                 why == null ? "cleared by the owner" : why));
         goal = null;
         goalGeneration++;
+        autonomySession = null;
     }
 
     /** 目标的一条状态写进对话记录:设定与清除({@code sentinel})、评估员的判定。 */
@@ -265,13 +283,15 @@ public final class GoalSteward {
             emitVerdict(new GoalVerdict(name, generation, goal.objective(), GoalVerdict.Kind.MET, verdict.reason()));
             goal = null;   // 判定的那一行已经是"做完了",不再写第二条清除
             goalGeneration++;
+            autonomySession = null;
             return;
         }
         emitVerdict(new GoalVerdict(name, generation, goal.objective(), GoalVerdict.Kind.NOT_MET, verdict.reason()));
         goal.countTurn();
         // 评估员的话进对话(元信息的 user 行)并叫醒她接着跑;goal 在类型表里恒为急件、投递方式是接续,发送方不另标。
         loop.produce(List.of(new EventQueue.Entry(EventTypes.GOAL,
-                GoalPrompts.feedback(goal.objective(), verdict.reason()), System.currentTimeMillis(), false)));
+                GoalPrompts.feedback(goal.objective(), verdict.reason()), System.currentTimeMillis(), false)
+                .withAutonomySession(autonomySession)));
     }
 
     /**

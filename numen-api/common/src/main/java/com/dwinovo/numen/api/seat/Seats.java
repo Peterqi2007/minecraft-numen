@@ -186,6 +186,12 @@ public final class Seats {
     List<HerQueue.Pushed> storeIn(Tx tx, UUID companion, List<SeatEvent> events, Roster roster) {
         List<HerQueue.Pushed> pushed = new ArrayList<>();
         for (SeatEvent event : events) {
+            String scope = event.entry().autonomySession();
+            if (scope != null && !world.acceptsEventScope(companion, scope)) {
+                Constants.LOG.info("[numen-seat] dropped {} from a closed autonomy session for {}",
+                        event.type(), companion);
+                continue;
+            }
             pushed.add(HerQueue.push(tx, companion, event));
         }
         List<SeatEvent> queue = HerQueue.snapshot(tx, companion);

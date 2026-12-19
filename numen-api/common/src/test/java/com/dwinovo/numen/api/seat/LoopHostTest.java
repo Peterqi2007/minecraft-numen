@@ -18,6 +18,7 @@ import com.dwinovo.numen.api.agent.tool.AskUserQuestionTool;
 import com.dwinovo.numen.api.agent.tool.NumenTool;
 import com.dwinovo.numen.api.agent.tool.ScriptTool;
 import com.dwinovo.numen.api.agent.tool.ToolBook;
+import com.dwinovo.numen.api.network.payload.CourseStatePayload;
 import com.dwinovo.numen.api.mind.Mind;
 import com.dwinovo.numen.api.home.Home;
 import com.dwinovo.numen.api.library.EntryId;
@@ -44,6 +45,7 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -613,5 +615,26 @@ class LoopHostTest {
         told = host.inbox().entries().get(host.inbox().entries().size() - 1).text();
         assertTrue(told.contains("You no longer have: masonry.") && !told.contains("You now also have"), told);
         assertEquals(List.of(gone), host.mounted(Mount.SKILLS), "the missing one stays on her list");
+    }
+
+    @Test
+    void aCourseStateChangeDiscardsOnlyClosedScopeEvents() {
+        host.onCourseState(new CourseStatePayload(HER, "test-world", "ACTIVE", "", "ADVANCEMENT", "", 1L,
+                false, "", 0, 0, "live-session"));
+        host.inbox().accept(new EventQueue.Entry(EventTypes.TASK_FINISHED,
+                "<event kind=\"task_finished\">old</event>", 1L, false, null, 0L, null, "live-session"));
+        host.inbox().accept(new EventQueue.Entry(EventTypes.QUERY, "<query>keep</query>", 1L, true,
+                null, 0L, "player@000001 (Owner)", null));
+        host.inbox().accept(new EventQueue.Entry(EventTypes.OWNER_HURT,
+                "<event kind=\"owner_hurt\">hurt</event>", 1L, true, null, 0L, null, null));
+
+        host.onCourseState(new CourseStatePayload(HER, "test-world", "PAUSED", "", "ADVANCEMENT", "", 1L,
+                false, "", 0, 0, ""));
+
+        assertEquals(List.of(EventTypes.QUERY, EventTypes.OWNER_HURT),
+                host.inbox().entries().stream().map(EventQueue.Entry::type).toList(),
+                "the closed scope's task result is gone; the owner's words and the safety fact stay");
+        assertTrue(host.inbox().entries().stream().allMatch(e -> e.autonomySession() == null));
+        assertFalse(host.autonomousActive());
     }
 }

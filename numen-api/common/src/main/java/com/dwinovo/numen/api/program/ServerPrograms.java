@@ -55,16 +55,20 @@ public final class ServerPrograms {
         final UUID companion;
         final UUID owner;
         final String programId;
+        /** 这段程序属于哪个自治会话;null = 普通手动/外部程序。 */
+        final String autonomySession;
         final MainQueue.Lane lane;
         /** 这段程序等着的反向请求:每刻查期限、程序结束时撤掉。 */
         final ClientCalls client;
         Program program;
         volatile String claimed;
 
-        Running(UUID companion, UUID owner, String programId, MainQueue.Lane lane, ClientCalls client) {
+        Running(UUID companion, UUID owner, String programId, String autonomySession, MainQueue.Lane lane,
+                ClientCalls client) {
             this.companion = companion;
             this.owner = owner;
             this.programId = programId;
+            this.autonomySession = autonomySession == null || autonomySession.isBlank() ? null : autonomySession;
             this.lane = lane;
             this.client = client;
         }
@@ -77,7 +81,12 @@ public final class ServerPrograms {
      * @param reportsToModel 回执是给模型看的(她的大脑、GameTest 与单测里扮大脑的):程序等着的那件活的收尾就写进回执,
      *                       不再作为事件另送。管理员的 drive 没有模型读回执,它派的活的收尾照常作为事件送到她手里
      */
-    public record Request(String programId, String code, Modules modules, boolean reportsToModel) {}
+    public record Request(String programId, String code, Modules modules, boolean reportsToModel,
+                          String autonomySession) {
+        public Request(String programId, String code, Modules modules, boolean reportsToModel) {
+            this(programId, code, modules, reportsToModel, null);
+        }
+    }
 
     private static final MainQueue QUEUE = new MainQueue();
     /** 在跑的程序,按同伴:一只同伴同一时刻至多一段。 */
@@ -122,7 +131,7 @@ public final class ServerPrograms {
                            CallObserver observer, Consumer<Program.Outcome> done) {
         MainQueue.Lane lane = QUEUE.lane();
         ClientCalls client = new ClientCalls(companion, lane, transport, () -> ticks);
-        Running running = new Running(companion, owner, request.programId(), lane, client);
+        Running running = new Running(companion, owner, request.programId(), request.autonomySession(), lane, client);
         String refused;
         synchronized (RUNNING) {
             refused = admit(her, companion, owner);
@@ -138,7 +147,7 @@ public final class ServerPrograms {
         }
         ProgramCalls calls = new ObservedCalls(new RoutedCalls(
                 new ServerCalls(her, companion, running.lane,
-                        job -> running.claimed = request.reportsToModel() ? job : null),
+                        job -> running.claimed = request.reportsToModel() ? job : null, request.autonomySession()),
                 client), observer);
         Constants.LOG.info("[numen-program] {} runs {} on the server for {} ({} chars)", companion, request.programId(),
                 owner, request.code().length());

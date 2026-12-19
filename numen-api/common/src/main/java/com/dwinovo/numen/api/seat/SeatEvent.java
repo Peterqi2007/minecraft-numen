@@ -87,7 +87,7 @@ public record SeatEvent(UUID companion, long seq, long generation, EventQueue.En
     /** 指针展开之后的同一条:条目的字是那一块聊天记录,指针带上聊天的名字与说话人的名字。 */
     SeatEvent unfold(String text, String chatName, String author) {
         return new SeatEvent(companion, seq, generation, new EventQueue.Entry(entry.type(), text, entry.ts(), entry.urgent(),
-                entry.result(), entry.seq(), entry.speaker()), outcome, gameTime, dayTime,
+                entry.result(), entry.seq(), entry.speaker(), entry.autonomySession()), outcome, gameTime, dayTime,
                 new Pointer(message.chat(), message.seq(), chatName, author));
     }
 

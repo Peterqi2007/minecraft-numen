@@ -46,6 +46,13 @@ public final class AttackTaskRecord extends TaskRecord<Fought> {
         this.indiscriminate = indiscriminate;
     }
 
+    /** 一次 API 调用派下的活:来源跟着调用走。 */
+    public AttackTaskRecord(com.dwinovo.numen.api.sdk.ServerCall call, long deadlineGameTime,
+                            List<Integer> entityIds, boolean indiscriminate) {
+        this(call.fn(), call.callId(), deadlineGameTime, entityIds, indiscriminate);
+        inheritAutonomySession(call);
+    }
+
     public Set<Integer> defeated() { return Set.copyOf(defeated); }
     public Set<Integer> lost() { return Set.copyOf(lost); }
     public Set<Integer> unreachable() { return Set.copyOf(unreachable); }

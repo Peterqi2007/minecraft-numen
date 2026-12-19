@@ -53,13 +53,16 @@ final class Seat {
     private static final class Run {
         final String program;
         final SeatConnection by;
+        /** 这段程序由哪个自治会话启动;null = 普通手动/外部程序。 */
+        final String autonomySession;
         final CompletableFuture<ProgramResult> answer = new CompletableFuture<>();
         /** 起它的连接断了:结局不再答复给那条连接,存进她的队列。 */
         boolean detached;
 
-        Run(String program, SeatConnection by) {
+        Run(String program, SeatConnection by, String autonomySession) {
             this.program = program;
             this.by = by;
+            this.autonomySession = autonomySession == null || autonomySession.isBlank() ? null : autonomySession;
         }
     }
 
@@ -99,11 +102,25 @@ final class Seat {
      * 所以快照之后存下的事件都会发给它,快照里的不会再发。原来坐着别的连接的,它先下座(它起的程序切断)。
      */
     CompletableFuture<Opened> attach(SeatConnection connection) throws Exception {
+        // 重连时先让世界把旧自治会话关掉(进入恢复态),再读队列快照;否则旧 token 的条目还会被当成有效。
+        seats.onMain(() -> {
+            seats.world().prepareOpen(companion);
+            return null;
+        });
         String version = version();
         Roster roster = rosterOfHerPeople();
         return seats.world().database().write(tx -> {
             ConversationOpened record = HerRecord.open(tx, companion, System.currentTimeMillis());
             List<SeatEvent> queue = HerQueue.snapshot(tx, companion);
+            List<Long> stale = queue.stream()
+                    .filter(event -> event.entry().autonomySession() != null
+                            && !seats.world().acceptsEventScope(companion, event.entry().autonomySession()))
+                    .map(SeatEvent::seq)
+                    .toList();
+            if (!stale.isEmpty()) {
+                HerQueue.consume(tx, companion, stale);
+                queue = queue.stream().filter(event -> !stale.contains(event.seq())).toList();
+            }
             List<NoteBook.Header> memory = HerMemory.index(tx, companion);
             List<SeatEvent> unfolded = Expansion.unfold(tx, roster, companion, queue);
             int unread = Expansion.unreadChats(tx, companion, queue);
@@ -538,8 +555,8 @@ final class Seat {
      *
      * @throws RpcException 这条连接没有坐着座位、程序编号已在跑、代数对不上
      */
-    ProgramResult run(SeatConnection by, String program, long believed, String code) throws Exception {
-        Run run = new Run(program, by);
+    ProgramResult run(SeatConnection by, String program, long believed, String code, String autonomySession) throws Exception {
+        Run run = new Run(program, by, autonomySession);
         synchronized (this) {
             if (attached != by) {
                 throw SeatErrors.noSeat(companion);
@@ -572,9 +589,15 @@ final class Seat {
                 run.answer.completeExceptionally(SeatErrors.staleGeneration(believed, actual));
                 return;
             }
+            if (run.autonomySession != null && !seats.world().acceptsEventScope(companion, run.autonomySession)) {
+                running.remove(run.program, run);
+                run.answer.completeExceptionally(new RpcException(RpcError.INVALID_PARAMS,
+                        "the autonomy session of this program is no longer active"));
+                return;
+            }
         }
         seats.world().programs().run(companion, run.program, code, Modules.of(companion),
-                outcome -> finished(run, outcome));
+                run.autonomySession, outcome -> finished(run, outcome));
     }
 
     private void finished(Run run, Program.Outcome outcome) {
@@ -588,7 +611,7 @@ final class Seat {
                 return;
             }
             EventQueue.Entry entry = NumenEvents.programStopped(world.dayTime(), run.program, outcome.message(),
-                    System.currentTimeMillis());
+                    System.currentTimeMillis(), run.autonomySession);
             seats.store(companion, List.of(SeatEvent.ofOutcome(companion, generation, entry, outcome, state.gameTime(), state.dayTime())));
         }
     }

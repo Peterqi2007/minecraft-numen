@@ -118,4 +118,13 @@ class NumenEventsTest {
         assertEquals(EventTypes.Delivery.Joins.ANY_CALL, EventTypes.get(EventTypes.PROGRAM_STOPPED).delivery().joins(),
                 "but it rides along with the next call");
     }
+
+    @Test
+    void aCutOffProgramsReceiptKeepsItsAutonomyScopeWhenStored() {
+        EventQueue.Entry e = NumenEvents.programStopped(0L, "call_8", "stopped", 5L, "session-8").withSeq(41L);
+
+        assertEquals("session-8", e.autonomySession());
+        assertEquals("session-8", EventQueue.Entry.fromJson(e.toJson()).autonomySession());
+        assertTrue(e.text().startsWith("<event kind=\"program_stopped\""), e.text());
+    }
 }

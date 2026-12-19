@@ -55,7 +55,7 @@ public final class FightApi {
     @SeeAlso({"minecraft.scan.entities", "minecraft.fight.clear", "minecraft.move.walk", "numen.task.stop"})
     public static Job<Fought> attack(ServerCall call, Attack args) {
         Entity target = call.entity(args.entity());
-        AttackTaskRecord record = new AttackTaskRecord(call.fn(), call.callId(),
+        AttackTaskRecord record = new AttackTaskRecord(call,
                 call.her().level().getGameTime() + TICKS, List.of(target.getId()), false);
         return Job.of(record);
     }

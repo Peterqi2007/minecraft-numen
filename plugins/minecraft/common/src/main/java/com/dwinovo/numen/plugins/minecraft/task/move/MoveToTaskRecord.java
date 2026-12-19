@@ -31,6 +31,7 @@ public final class MoveToTaskRecord extends TaskRecord<Walked> {
 
     private MoveToTaskRecord(TaskRecord<?> parent, long now, Arrival arrival) {
         super(parent.getToolName(), parent.getToolCallId(), now + BUDGET_TICKS);
+        inheritAutonomySession(parent);
         this.arrival = arrival;
         this.travel = Travel.WALK;
         this.sailing = false;

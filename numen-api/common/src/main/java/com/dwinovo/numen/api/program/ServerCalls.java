@@ -22,12 +22,16 @@ final class ServerCalls implements ProgramCalls {
     private final MainQueue.Lane lane;
     /** 受理了一件占身体的活,收到它的编号:程序要等的这件活的收尾归程序({@link ServerPrograms})。 */
     private final Consumer<String> accepted;
+    /** 这段程序所属的自治会话;null = 普通程序。 */
+    private final String autonomySession;
 
-    ServerCalls(NumenPlayer her, UUID companion, MainQueue.Lane lane, Consumer<String> accepted) {
+    ServerCalls(NumenPlayer her, UUID companion, MainQueue.Lane lane, Consumer<String> accepted,
+                String autonomySession) {
         this.her = her;
         this.companion = companion;
         this.lane = lane;
         this.accepted = accepted;
+        this.autonomySession = autonomySession;
     }
 
     @Override
@@ -42,7 +46,7 @@ final class ServerCalls implements ProgramCalls {
             done.accept(reply);
         };
         lane.post(() -> {
-            Dispatcher.serve(invocation.function(), invocation.args(), her, companion, callId, landed);
+            Dispatcher.serve(invocation.function(), invocation.args(), her, companion, callId, autonomySession, landed);
             sent.run();
         });
     }

@@ -38,6 +38,21 @@ public interface SeatWorld {
     default void occupancyChanged(UUID companion) {
     }
 
+    /**
+     * 一条连接正要坐上她的座位。默认什么也不做;有自治会话的服务端在这里把重连前仍 ACTIVE 的会话降为恢复态,
+     * 好让随后读取的队列快照就知道旧 token 已经失效。只在 {@link #main} 上调。
+     */
+    default void prepareOpen(UUID companion) {
+    }
+
+    /**
+     * 这条事件携带的自治来源 token 此刻还认不认。没有来源标记的条目一律由调用方直接放行,不会问到这里;
+     * 默认实现不做来源过滤,供没有课程服务的测试与嵌入方使用。任何线程。
+     */
+    default boolean acceptsEventScope(UUID companion, String autonomySession) {
+        return true;
+    }
+
     /** {@code person} 是不是她的主人。 */
     boolean owns(UUID companion, UUID person);
 
