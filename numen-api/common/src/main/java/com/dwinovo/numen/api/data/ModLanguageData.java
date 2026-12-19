@@ -1569,6 +1569,11 @@ public final class ModLanguageData {
         adder.add("numen.settings.nav.search", "Web search");
         adder.add("numen.search.about", "Search provider for autonomous research. The key is stored only on this client and is never sent to the server.");
         adder.add("numen.search.provider", "Provider");
+        adder.add("numen.search.provider_tavily", "Tavily");
+        adder.add("numen.search.provider_bocha", "Bocha");
+        adder.add("numen.search.provider_google", "Google CSE");
+        adder.add("numen.search.cx", "Google CX");
+        adder.add("numen.search.cx_hint", "Only Google CSE needs this: the Search Engine ID (cx) from programmablesearchengine.google.com. Other providers ignore it.");
         adder.add("numen.search.max", "Max searches");
         adder.add("numen.search.key", "API key");
         adder.add("numen.search.test", "Test");
@@ -2430,6 +2435,11 @@ public final class ModLanguageData {
         adder.add("numen.settings.nav.search", "联网搜索");
         adder.add("numen.search.about", "自主模式研究使用的搜索 provider。密钥只存在本机客户端，不会发送给服务端。");
         adder.add("numen.search.provider", "服务商");
+        adder.add("numen.search.provider_tavily", "Tavily");
+        adder.add("numen.search.provider_bocha", "博查 Bocha");
+        adder.add("numen.search.provider_google", "Google CSE");
+        adder.add("numen.search.cx", "Google CX");
+        adder.add("numen.search.cx_hint", "仅 Google CSE 需要：在 programmablesearchengine.google.com 创建搜索引擎后得到的 Search Engine ID（cx）。其他服务商忽略此项。");
         adder.add("numen.search.max", "最多搜索次数");
         adder.add("numen.search.key", "API 密钥");
         adder.add("numen.search.test", "测试");
