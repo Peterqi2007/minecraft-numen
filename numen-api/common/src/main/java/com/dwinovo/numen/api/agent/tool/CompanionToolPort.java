@@ -12,6 +12,7 @@ import com.dwinovo.numen.api.program.ProgramHost;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -32,6 +33,17 @@ public final class CompanionToolPort implements ToolPort, SerialCalls.Port {
     private final ToolBook tools;
     private final AfterCut afterCut;
     private final SerialCalls calls;
+    /** 自主模式 active 时,派发入口拒绝所有 waitsForOwner 工具(绕过清单也要当场普通失败)。 */
+    private final BooleanSupplier autonomous;
+    /** 每批调用开始时的批次级门禁：课程初始研究门禁与收尾态只给文字。返回 null 表示放行。 */
+    private BatchGate batchGate = batch -> call -> null;
+    private java.util.function.Function<LlmToolCall, String> batchDeny = call -> null;
+
+    /** 批次级门禁工厂：在每一批开始时算一次，整批都用同一份快照。 */
+    @FunctionalInterface
+    public interface BatchGate {
+        java.util.function.Function<LlmToolCall, String> atBatchStart(java.util.List<LlmToolCall> batch);
+    }
 
     /** 在飞的那一个的回报口,供 {@link #failInFlight} 用;没有在飞的是 null。 */
     private java.util.function.Consumer<SerialCalls.Settled> inFlightDone;
@@ -53,23 +65,40 @@ public final class CompanionToolPort implements ToolPort, SerialCalls.Port {
      */
     public CompanionToolPort(UUID companion, Supplier<? extends ToolAnchor> anchor, ProgramHost programs,
                              ToolBook tools, AfterCut afterCut) {
+        this(companion, anchor, programs, tools, afterCut, () -> false);
+    }
+
+    public CompanionToolPort(UUID companion, Supplier<? extends ToolAnchor> anchor, ProgramHost programs,
+                             ToolBook tools, AfterCut afterCut, BooleanSupplier autonomous) {
         this.companion = companion;
         this.anchor = anchor;
         this.programs = programs;
         this.tools = tools;
         this.afterCut = afterCut;
+        this.autonomous = autonomous == null ? () -> false : autonomous;
         this.calls = new SerialCalls(this);
     }
 
     /** 收下这一批调用,按顺序执行。 */
     @Override
     public void run(List<LlmToolCall> batch, Sink sink) {
+        batchDeny = batchGate.atBatchStart(batch);
         calls.run(batch, sink);
+    }
+
+    public void setBatchGate(BatchGate gate) {
+        this.batchGate = gate == null ? batch -> call -> null : gate;
     }
 
     @Override
     public void arrived(EventQueue.Entry entry, boolean urgent) {
         calls.arrived(entry, urgent);
+    }
+
+    @Override
+    public boolean trustsRuntimeFailure(LlmToolCall call, String resultJson) {
+        NumenTool tool = tools.resolve(call.name());
+        return tool != null && tool.reportsRunFailure(resultJson);
     }
 
     /**
@@ -186,11 +215,26 @@ public final class CompanionToolPort implements ToolPort, SerialCalls.Port {
      */
     @Override
     public void invoke(LlmToolCall call, java.util.function.Consumer<SerialCalls.Settled> done) {
+        String denied = batchDeny.apply(call);
+        if (denied != null) {
+            Constants.LOG.info("[numen-dispatch#{}] refused tool {} by course gate (id={})", companion, call.name(),
+                    call.id());
+            done.accept(SerialCalls.Settled.of(ToolOutcome.failure(denied)));
+            return;
+        }
         NumenTool tool = tools.resolve(call.name());
         if (tool == null) {
             Constants.LOG.warn("[numen-dispatch#{}] LLM called unknown tool '{}' (id={})",
                     companion, call.name(), call.id());
             done.accept(SerialCalls.Settled.of(ToolOutcome.failure("unknown tool: " + call.name())));
+            return;
+        }
+        if (autonomous.getAsBoolean() && tool.waitsForOwner()) {
+            Constants.LOG.info("[numen-dispatch#{}] refused waitsForOwner tool {} in autonomous mode (id={})",
+                    companion, call.name(), call.id());
+            done.accept(SerialCalls.Settled.of(ToolOutcome.failure("This tool waits for your owner to answer, and "
+                    + "autonomous mode is on: no one is at the panel to answer. Continue on your own; never wait "
+                    + "for your owner in autonomous mode.")));
             return;
         }
         java.util.function.Consumer<SerialCalls.Settled> landed = landing(call, done);

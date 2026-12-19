@@ -84,9 +84,9 @@ public final class MemoryTool implements NumenTool {
         String command = text(args, "command");
         try {
             switch (command == null ? "" : command) {
-                case REMEMBER -> call.complete(remember(notes, args));
+                case REMEMBER -> remember(notes, args, call);
                 case RECALL -> recall(notes, args, call);
-                case FORGET -> call.complete(forget(notes, args));
+                case FORGET -> forget(notes, args, call);
                 default -> throw new IllegalArgumentException("command is remember, recall or forget; got "
                         + (command == null ? "nothing" : "\"" + command + "\""));
             }
@@ -98,14 +98,21 @@ public final class MemoryTool implements NumenTool {
     /**
      * 记一条。天数由札记本盖,结果只在条数到顶时多说一句——删哪条是她的事。不点名时用还没用过的 {@code note-N} 里最小的那个。
      */
-    private static String remember(NoteBook book, JsonObject args) {
+    private static void remember(NoteBook book, JsonObject args, ToolCall call) {
         String description = required(args, "description");
         String type = NoteBook.typeOrDefault(text(args, "type"));
-        NoteBook.Note note = book.write(text(args, "name"), description, type, text(args, "content"));
-        int count = book.index().size();
-        return ToolOutcome.success(count >= NoteBook.SOFT_MAX
-                ? "remembered " + note.name() + " — you now keep " + count + " notes; look for ones to merge or forget"
-                : "remembered " + note.name() + "; you keep " + count + " notes");
+        book.writeAsync(text(args, "name"), description, type, text(args, "content")).whenComplete((note, failed) -> {
+            if (failed != null) {
+                Throwable cause = failed instanceof java.util.concurrent.CompletionException && failed.getCause() != null
+                        ? failed.getCause() : failed;
+                call.complete(ToolOutcome.failure("could not save the note; it was NOT remembered: " + cause.getMessage()));
+                return;
+            }
+            int count = book.index().size();
+            call.complete(ToolOutcome.success(count >= NoteBook.SOFT_MAX
+                    ? "remembered " + note.name() + " — you now keep " + count + " notes; look for ones to merge or forget"
+                    : "remembered " + note.name() + "; you keep " + count + " notes"));
+        });
     }
 
     /**
@@ -136,9 +143,19 @@ public final class MemoryTool implements NumenTool {
     }
 
     /** 忘掉一条。整理是她自己的事,我们不替她删,也不替她留。 */
-    private static String forget(NoteBook book, JsonObject args) {
+    private static void forget(NoteBook book, JsonObject args, ToolCall call) {
         String name = required(args, "name");
-        return book.forget(name) ? ToolOutcome.success("forgot " + name) : missing(book, name);
+        book.forgetAsync(name).whenComplete((removed, failed) -> {
+            if (failed != null) {
+                Throwable cause = failed instanceof java.util.concurrent.CompletionException && failed.getCause() != null
+                        ? failed.getCause() : failed;
+                call.complete(ToolOutcome.failure("could not forget the note; it is still saved: " + cause.getMessage()));
+            } else if (Boolean.TRUE.equals(removed)) {
+                call.complete(ToolOutcome.success("forgot " + name));
+            } else {
+                call.complete(missing(book, name));
+            }
+        });
     }
 
     private static String missing(NoteBook book, String name) {

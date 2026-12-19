@@ -2,6 +2,7 @@ package com.dwinovo.numen.api.permission;
 
 import com.dwinovo.numen.permission.Settings;
 import com.dwinovo.numen.api.Constants;
+import com.dwinovo.numen.api.autonomy.Autonomy;
 import com.dwinovo.numen.api.owner.OwnerPresence;
 import com.dwinovo.numen.api.entity.NumenPlayer;
 import com.dwinovo.numen.api.owner.Replies;
@@ -144,6 +145,20 @@ public final class ConsentDesk {
         }
         Ticket ticket = new Ticket(scope, new ConsentRequest(IDS.incrementAndGet(), companion, items,
                 line.gameTime() + TIMEOUT_TICKS));
+        if (Autonomy.active(companion)) {
+            if (AutonomousConsent.autoAllowable(items)) {
+                // 自主模式只自动允许明确登记的世界动作白名单，且只在本次任务作用域内有效，绝不写入主人名单或放宽权限。
+                grants.computeIfAbsent(scope, k -> new ArrayList<>()).addAll(items);
+                rebuildGranted();
+                ticket.answer = new ConsentAnswer(ConsentAnswer.Decision.ALLOW_ONCE,
+                        "autonomous mode: allowed a world action from the approved whitelist");
+                Constants.LOG.info("[numen-consent] {} ask #{} auto-allowed by autonomous mode ({} item(s), world-action whitelist)",
+                        companion, ticket.request.id(), items.size());
+                return ticket;
+            }
+            Constants.LOG.info("[numen-consent] {} ask #{} not auto-allowed by autonomous mode: {}",
+                    companion, ticket.request.id(), ConsentItem.listingText(items));
+        }
         if (pending != null) {
             settle(pending, new ConsentAnswer(ConsentAnswer.Decision.DENY, SUPERSEDED));
         }

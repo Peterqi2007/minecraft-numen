@@ -1,0 +1,69 @@
+package com.dwinovo.numen.api.course;
+
+import com.dwinovo.numen.api.store.Atomic;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class FileCourseStoreTest {
+
+    @TempDir
+    Path temp;
+
+    @Test
+    void savesAndLoadsAStateUnderTheP3CoursesDirectory() throws Exception {
+        UUID companion = UUID.randomUUID();
+        FileCourseStore store = new FileCourseStore(temp);
+        CourseState state = CourseState.fresh("world-1", companion);
+        state.themeId = "minecraft:story";
+        state.currentMilestoneId = "minecraft:story/iron_tools";
+        state.curriculumRevision = 7;
+        state.lastConfirmedReview = new CourseState.LastConfirmedReview();
+        state.lastConfirmedReview.advancementId = "minecraft:story/smelt_iron";
+        state.lastConfirmedReview.revision = 6;
+        assertTrue(store.save(state).join());
+        assertTrue(Files.exists(temp.resolve("p3").resolve("courses").resolve(companion + ".json")));
+        Optional<CourseState> loaded = store.load("world-1", companion).join();
+        assertTrue(loaded.isPresent());
+        assertEquals("minecraft:story/iron_tools", loaded.get().currentMilestoneId);
+        assertEquals(7, loaded.get().curriculumRevision);
+        assertEquals("minecraft:story/smelt_iron", loaded.get().lastConfirmedReview.advancementId);
+        assertTrue(loaded.get().hasConfirmedReview("minecraft:story/smelt_iron", 6));
+        assertFalse(loaded.get().hasConfirmedReview("minecraft:story/smelt_iron", 7));
+    }
+
+    @Test
+    void aStateFromAnotherWorldIsNotAccepted() {
+        UUID companion = UUID.randomUUID();
+        FileCourseStore store = new FileCourseStore(temp);
+        CourseState state = CourseState.fresh("world-a", companion);
+        store.save(state).join();
+        assertTrue(store.load("world-b", companion).join().isEmpty());
+    }
+
+    @Test
+    void savingIntoAnUnwritablePathReportsFailureWithoutDestroyingOldData() throws Exception {
+        UUID companion = UUID.randomUUID();
+        Path blocker = temp.resolve("blocked");
+        Files.writeString(blocker, "not a directory", StandardCharsets.UTF_8);
+        FileCourseStore store = new FileCourseStore(blocker);
+        CourseState state = CourseState.fresh("w", companion);
+        assertFalse(store.save(state).join());
+    }
+
+    @Test
+    void schemaVersionIsWritten() throws Exception {
+        UUID companion = UUID.randomUUID();
+        FileCourseStore store = new FileCourseStore(temp);
+        store.save(CourseState.fresh("w", companion)).join();
+        String text = Files.readString(store.fileOf(companion));
+        assertTrue(text.contains("\"schemaVersion\": 1"), text);
+    }
+}

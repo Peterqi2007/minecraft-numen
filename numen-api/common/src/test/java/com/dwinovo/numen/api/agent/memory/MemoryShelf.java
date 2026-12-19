@@ -13,21 +13,24 @@ public final class MemoryShelf implements NoteBook.Shelf {
     public final List<String> log = new ArrayList<>();
 
     @Override
-    public void put(NoteBook.Note note) {
+    public java.util.concurrent.CompletableFuture<Void> put(NoteBook.Note note) {
         held.put(note.name(), note);
         log.add("put " + note.name());
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
 
     @Override
-    public void forget(String name) {
+    public java.util.concurrent.CompletableFuture<Void> forget(String name) {
         held.remove(name);
         log.add("forget " + name);
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
 
     @Override
-    public void clear() {
+    public java.util.concurrent.CompletableFuture<Void> clear() {
         held.clear();
         log.add("clear");
+        return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
 
     @Override

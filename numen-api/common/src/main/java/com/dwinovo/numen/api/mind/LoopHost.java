@@ -4,6 +4,7 @@ import com.dwinovo.numen.api.Constants;
 import com.dwinovo.numen.api.agent.goal.GoalPrompts;
 import com.dwinovo.numen.api.agent.goal.GoalState;
 import com.dwinovo.numen.api.agent.goal.GoalSteward;
+import com.dwinovo.numen.api.agent.goal.GoalVerdict;
 import com.dwinovo.numen.api.agent.http.CancelToken;
 import com.dwinovo.numen.api.agent.inbox.EventQueue;
 import com.dwinovo.numen.api.agent.inbox.EventTypes;
@@ -20,6 +21,7 @@ import com.dwinovo.numen.api.agent.loop.AgentLoop;
 import com.dwinovo.numen.api.agent.loop.Cause;
 import com.dwinovo.numen.api.agent.loop.HaltReason;
 import com.dwinovo.numen.api.agent.loop.Hold;
+import com.dwinovo.numen.api.agent.loop.GuidancePort;
 import com.dwinovo.numen.api.agent.loop.HostPort;
 import com.dwinovo.numen.api.agent.loop.LoopEvent;
 import com.dwinovo.numen.api.agent.loop.LoopStatus;
@@ -44,6 +46,10 @@ import com.dwinovo.numen.api.agent.tool.NumenTool;
 import com.dwinovo.numen.api.agent.trace.TraceRecorder;
 import com.dwinovo.numen.api.agent.trace.TraceRecorders;
 import com.dwinovo.numen.api.agent.tool.QuestionDesk;
+import com.dwinovo.numen.api.agent.tool.Asking;
+import com.dwinovo.numen.api.agent.tool.CourseReviewTool;
+import com.dwinovo.numen.api.agent.tool.MemoryTool;
+import com.dwinovo.numen.api.agent.tool.TodoTool;
 import com.dwinovo.numen.api.agent.tool.ToolAnchor;
 import com.dwinovo.numen.api.agent.tool.ToolBook;
 import com.dwinovo.numen.api.mind.Bindings;
@@ -72,6 +78,20 @@ import com.dwinovo.numen.api.store.JsonDoc;
 import com.dwinovo.numen.api.task.BodyHold;
 import com.dwinovo.numen.api.task.ReflexAccount;
 import com.dwinovo.numen.api.task.Schedule;
+import com.dwinovo.numen.api.course.CoursePort;
+import com.dwinovo.numen.api.course.GuidanceDesk;
+import com.dwinovo.numen.api.course.ReviewResult;
+import com.dwinovo.numen.api.course.ResearchTool;
+import com.dwinovo.numen.api.course.ResearchPort;
+import com.dwinovo.numen.api.course.ResearchService;
+import com.dwinovo.numen.api.network.NumenNetwork;
+import com.dwinovo.numen.api.network.payload.AutonomousAckPayload;
+import com.dwinovo.numen.api.network.payload.AutonomousCommandPayload;
+import com.dwinovo.numen.api.network.payload.CourseReviewPayload;
+import com.dwinovo.numen.api.network.payload.CoursePausePayload;
+import com.dwinovo.numen.api.network.payload.CourseReviewResultPayload;
+import com.dwinovo.numen.api.network.payload.CourseStatePayload;
+import com.dwinovo.numen.api.network.payload.CourseGoalEventPayload;
 import com.google.gson.JsonObject;
 
 import java.util.List;
@@ -79,6 +99,8 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -182,6 +204,81 @@ public final class LoopHost implements ClientContext {
     private final java.util.Set<Long> heldMarked = new java.util.HashSet<>();
     /** 上一刻驾驶席在不在外接大脑手里,只用来找翻转的那一下。 */
     private boolean wasDriving;
+    /** 自主模式 active:请求工具清单与派发入口都关闭 waitsForOwner 工具。 */
+    private volatile boolean autonomous;
+    /** 服务端推来的课程只读镜像;没收到过是 null。 */
+    private volatile CourseStatePayload courseState;
+    /** 当前课程是否处于审核通过后的仅文字收尾态(只在内存里)。 */
+    private volatile boolean courseClosing;
+    /** 本课程单元是否已取得有效研究 brief(解锁全部工具);初始研究门禁用。 */
+    private volatile boolean researchUnlocked = true;
+    /** 初始研究门禁所属的课程单元身份(主题/检查方式/milestone 或 Goal)。 */
+    private volatile String researchUnitKey = "";
+    /** 已经唤醒过的课程状态键,避免重复唤醒。 */
+    private volatile String lastWokenCourseKey = "";
+    /** 同单元自动续跑的次数(连续无进展保护)。 */
+    private int consecutiveContinues;
+    /** 同单元续跑上限(可调整初值)。 */
+    private static final int MAX_CONSECUTIVE_CONTINUES = 5;
+    /** 在飞的 CourseReview 请求回调。 */
+    private final java.util.Map<Long, java.util.function.Consumer<CoursePort.Outcome>> courseReviews = new ConcurrentHashMap<>();
+    private final AtomicLong courseRequestSeq = new AtomicLong();
+    private final AtomicLong goalEventSeq = new AtomicLong();
+    private boolean internalGoalSwitch;
+    /** 自主模式 owner guidance 队列（独立旁路，不经过收件箱）。 */
+    private final GuidanceDesk guidanceDesk = new GuidanceDesk();
+    /** 服务端回执是否已经在本次 run 中确认(用于区分自动续跑与收尾)。 */
+    private volatile boolean courseConfirmedInRun;
+    /** 收尾/收尾重试计数。 */
+    private volatile int closingAttempts;
+    /** 在飞的 CourseReview 数量(含兜底审核)。 */
+    private volatile int pendingCourseReviews;
+    /** 是否有 run 结束兜底审核在飞。 */
+    private volatile boolean fallbackReviewActive;
+    /** 本课程实例的 CourseReview 端口。 */
+    private final CoursePort coursePort = new CoursePort() {
+        @Override
+        public Snapshot snapshot() {
+            CourseStatePayload s = courseState;
+            if (s == null || !autonomous || !"ACTIVE".equals(s.mode())) {
+                return new Snapshot("", 0L);
+            }
+            return new Snapshot(s.currentMilestoneId(), s.curriculumRevision());
+        }
+
+        @Override
+        public void review(java.util.function.Consumer<Outcome> done) {
+            Snapshot snapshot = snapshot();
+            if (snapshot.advancementId().isBlank()) {
+                done.accept(new Outcome(ReviewResult.STALE, "No active advancement milestone is bound to the course.",
+                        "", snapshot.revision(), false));
+                return;
+            }
+            long id = courseRequestSeq.incrementAndGet();
+            pendingCourseReviews++;
+            courseReviews.put(id, done);
+            NumenNetwork.sendToServer(new CourseReviewPayload(companion, snapshot.advancementId(),
+                    snapshot.revision(), id));
+        }
+    };
+    /** 联网研究端口：在主人客户端上执行有界研究，成功 summary 随工具结果进入下一次模型请求。 */
+    private final ResearchPort researchPort = new ResearchPort() {
+        @Override
+        public boolean available() {
+            return ResearchService.available();
+        }
+
+        @Override
+        public void research(String focus, java.util.function.Consumer<Result> done) {
+            ResearchService.research(focus, result -> parts.main().execute(() -> {
+                if (result.ok()) {
+                    researchUnlocked = true;
+                    lastWokenCourseKey = "";
+                }
+                done.accept(result);
+            }));
+        }
+    };
     /** 外接大脑正在跑的那个调用要收的进展;没有在跑的是 {@code null}。 */
 
     /** 这一头的钟:最近一次座位上说的游戏刻与时刻,之后每刻前进一刻。 */
@@ -232,18 +329,18 @@ public final class LoopHost implements ClientContext {
         }));
         this.notes = new NoteBook(new NoteBook.Shelf() {
             @Override
-            public void put(NoteBook.Note note) {
-                parts.seat().putMemory(companion, note);
+            public CompletableFuture<Void> put(NoteBook.Note note) {
+                return parts.seat().putMemory(companion, note);
             }
 
             @Override
-            public void forget(String name) {
-                parts.seat().forgetMemory(companion, name);
+            public CompletableFuture<Void> forget(String name) {
+                return parts.seat().forgetMemory(companion, name);
             }
 
             @Override
-            public void clear() {
-                parts.seat().clearMemory(companion);
+            public CompletableFuture<Void> clear() {
+                return parts.seat().clearMemory(companion);
             }
 
             @Override
@@ -323,16 +420,49 @@ public final class LoopHost implements ClientContext {
             public boolean channelVisit() {
                 return visiting.getAsBoolean();
             }
+
+            @Override
+            public CoursePort course() {
+                return coursePort;
+            }
+
+            @Override
+            public ResearchPort research() {
+                return researchPort;
+            }
         };
-        this.tools = new CompanionToolPort(companion, () -> anchor, programs, parts.tools(), this::receiptAfterCut);
+        this.tools = new CompanionToolPort(companion, () -> anchor, programs, parts.tools(), this::receiptAfterCut,
+                this::autonomous);
+        this.tools.setBatchGate(this::courseBatchGate);
         this.tokens = new TokenLedger(companion, new JsonDoc(home.file(STATS), JsonDoc.Format.of(1), home.io()));
         this.compactor = new Compactor(companion.toString(), convo, () -> parts.mind().endpoint(bound(Slot.PROVIDER)));
         this.loop = new AgentLoop(companion.toString(), new Model(), tools, convo, queue, compactor, new Host());
+        this.loop.guidance(new GuidancePort() {
+            @Override
+            public String take() {
+                if (!autonomous || !autonomousActive() || courseClosing) {
+                    return "";
+                }
+                return guidanceDesk.takeForModel();
+            }
+
+            @Override
+            public void delivered(String text) {
+                guidanceDesk.delivered(text);
+            }
+
+            @Override
+            public boolean blocked() {
+                return !autonomous || !autonomousActive() || courseClosing || guidanceDesk.suspended();
+            }
+        });
         this.goals = new GoalSteward(companion.toString(), loop, convo, queue, body::xml, body::bodyOnFiniteTask);
+        this.goals.onVerdict(this::onGoalVerdict);
         loop.subscribe(tokens::on);
         loop.subscribe(this::reportRun);
         loop.subscribe(compactor::on);
         loop.subscribe(goals::on);
+        loop.subscribe(this::onCourseLoopEvent);
         loop.subscribe(memory::on);
         this.trace = TraceRecorders.recording() ? new TraceRecorder(home.dir(), home.io(), companion) : null;
         if (trace != null) {
@@ -767,6 +897,27 @@ public final class LoopHost implements ClientContext {
      * @return 这句话有没有被压着(内脑没能当场把请求发出去);只是观察,不是预测
      */
     public boolean submitPrompt(String text) {
+        if (autonomous) {
+            CourseStatePayload s = courseState;
+            String mode = s == null ? "ACTIVE" : s.mode();
+            if ("PAUSED".equals(mode) || "STOPPED".equals(mode) || "PAUSED_RECOVERY".equals(mode)
+                    || loop.hold() == Hold.OWNER_STOP || loop.hold() == Hold.FAILED) {
+                Constants.LOG.info("[numen-course#{}] owner input refused while autonomous mode is {}; use the "
+                        + "autonomous control command to resume or exit first", companion, mode);
+                return false;
+            }
+            if (courseClosing) {
+                Constants.LOG.info("[numen-course#{}] owner input refused: the current course is closing and the "
+                        + "guidance was not accepted for this course", companion);
+                return false;
+            }
+            GuidanceDesk.Offer offer = guidanceDesk.offer(text, System.currentTimeMillis());
+            if (!offer.accepted()) {
+                Constants.LOG.info("[numen-course#{}] owner guidance rejected: {}", companion, offer.reason());
+                return false;
+            }
+            return true;
+        }
         return deliver(EventQueue.said(text, clock.dayTime, owner(), null, System.currentTimeMillis()));
     }
 
@@ -802,6 +953,483 @@ public final class LoopHost implements ClientContext {
     /** 这一轮做完了:没有在飞的回合,也没有马上要开的,见 {@link AgentLoop#settled}。 */
     public boolean settled() {
         return loop.settled();
+    }
+
+    /** 自主模式此刻是否 active。 */
+    public boolean autonomous() {
+        return autonomous;
+    }
+
+    /**
+     * 进入/退出自主模式。进入时撤回挂起的询问工具并把它以普通工具失败结算——自主模式里没人作答,
+     * 不能让当前 run 挂在没有时限的等待上。退出后工具清单与正常提问恢复。
+     */
+    public void autonomous(boolean on) {
+        if (on == autonomous) {
+            return;
+        }
+        autonomous = on;
+        if (on) {
+            Asking pending = questions.pending();
+            if (pending != null) {
+                tools.failInFlight("Autonomous mode started, so the pending question to your owner was withdrawn. "
+                        + "Continue on your own without asking your owner.");
+            }
+        } else {
+            guidanceDesk.discardAll();
+            guidanceDesk.reopen();
+            courseClosing = false;
+            courseConfirmedInRun = false;
+            researchUnlocked = true;
+            researchUnitKey = "";
+            lastWokenCourseKey = "";
+            consecutiveContinues = 0;
+            closingAttempts = 0;
+        }
+    }
+
+    // ---- P3 课程与自主模式（主人客户端协调器） ----
+
+    /** 自主模式是否处于可推进的 ACTIVE（区别于暂停/停止等仍属自主会话的状态）。 */
+    public boolean autonomousActive() {
+        CourseStatePayload s = courseState;
+        return autonomous && s != null && "ACTIVE".equals(s.mode());
+    }
+
+    /** 当前课程镜像（没有收到过返回 null）。 */
+    public CourseStatePayload courseState() {
+        return courseState;
+    }
+
+    /** 初始研究门禁是否仍未解锁。 */
+    public boolean researchLocked() {
+        CourseStatePayload s = courseState;
+        return autonomous && s != null && "ACTIVE".equals(s.mode()) && !researchUnlocked;
+    }
+
+    /** 自主模式 owner guidance 的未投递队列（UI 展示/取消用）。 */
+    public java.util.List<GuidanceDesk.Item> guidanceItems() {
+        return guidanceDesk.items();
+    }
+
+    /** 主人取消自己的一条未投递 guidance。 */
+    public boolean cancelGuidance(long id) {
+        return guidanceDesk.cancel(id);
+    }
+
+    /** 主人面板输入的一批 guidance 当前状态（原样暴露给 UI）。 */
+    public boolean guidanceClosing() {
+        return guidanceDesk.closing();
+    }
+
+    /** Research 拿到有效 brief 且 summary 将随下一次模型请求发送时调用（工具结果已进历史）。 */
+    public void researchUnlocked(String summary) {
+        if (summary == null || summary.isBlank()) {
+            return;
+        }
+        researchUnlocked = true;
+        lastWokenCourseKey = "";
+    }
+
+    private static String courseUnitKey(CourseStatePayload s) {
+        return s.themeId() + "|" + s.checker() + "|" + s.currentMilestoneId() + "|" + s.curriculumRevision();
+    }
+
+    /** 服务端课程镜像到达。事件只是通知；课程是否完成以镜像里的服务端状态为准。 */
+    public void onCourseState(CourseStatePayload p) {
+        if (p == null || !companion.equals(p.companion())) {
+            return;
+        }
+        CourseStatePayload old = courseState;
+        courseState = p;
+        if (old != null && "GOAL_STEWARD".equals(p.checker()) && !old.themeId().equals(p.themeId())
+                && goals.goal() != null) {
+            internalGoalSwitch = true;
+            goals.clear("course theme switched after threshold");
+            internalGoalSwitch = false;
+            guidanceDesk.discardAll();
+        }
+        boolean on = !"DISABLED".equals(p.mode());
+        autonomous(on);
+        if (!on) {
+            guidanceDesk.discardAll();
+            guidanceDesk.reopen();
+            return;
+        }
+        if ("ACTIVE".equals(p.mode())) {
+            String unitKey = courseUnitKey(p);
+            boolean reentered = old == null || !"ACTIVE".equals(old.mode());
+            boolean freshSession = old == null || "DISABLED".equals(old.mode());
+            if (freshSession || !unitKey.equals(researchUnitKey)) {
+                researchUnitKey = unitKey;
+                researchUnlocked = false;
+                consecutiveContinues = 0;
+                lastWokenCourseKey = "";
+                closingAttempts = 0;
+            }
+            if (reentered) {
+                courseClosing = false;
+                courseConfirmedInRun = false;
+                guidanceDesk.reopen();
+                guidanceDesk.resume();
+                lastWokenCourseKey = "";
+            }
+            maybeWakeCourse();
+        } else if ("PAUSED".equals(p.mode()) || "STOPPED".equals(p.mode())
+                || "PAUSED_RECOVERY".equals(p.mode())) {
+            guidanceDesk.suspend();
+        } else if ("STOPPED".equals(p.mode())) {
+            courseClosing = false;
+            courseConfirmedInRun = false;
+            lastWokenCourseKey = "";
+        }
+    }
+
+    /** 一个 milestone / 课程单元的就绪唤醒：只在 AgentLoop 实际空闲、非收尾且未暂停时发出。 */
+    private void maybeWakeCourse() {
+        CourseStatePayload s = courseState;
+        if (!autonomous || s == null || !"ACTIVE".equals(s.mode()) || courseClosing || courseConfirmedInRun) {
+            return;
+        }
+        if (pendingCourseReviews > 0 || fallbackReviewActive) {
+            return;
+        }
+        if (loop.phase() != null || loop.hold() != null) {
+            return;
+        }
+        if ("GOAL_STEWARD".equals(s.checker())) {
+            if (goals.goal() == null) {
+                if (startAutonomousGoalIfNeeded(s)) {
+                    return;
+                }
+                if (goals.goal() == null) {
+                    return;
+                }
+            }
+        }
+        if (s.currentMilestoneId().isBlank() && !"GOAL_STEWARD".equals(s.checker())) {
+            return;
+        }
+        if (!researchUnlocked && !researchPort.available()) {
+            Constants.LOG.info("[numen-course#{}] no search provider is configured; not starting a new milestone", companion);
+            return;
+        }
+        String key = courseUnitKey(s);
+        if (key.equals(lastWokenCourseKey)) {
+            return;
+        }
+        lastWokenCourseKey = key;
+        loop.wakeForCourse(new EventQueue.Entry(EventTypes.COURSE, courseEventText(s, false),
+                System.currentTimeMillis(), true));
+    }
+
+    /** 为开放主题生成并设置同主题的下一个 Goal（新 Goal 生命周期，重新进入初始研究门禁）。 */
+    private boolean startAutonomousGoalIfNeeded(CourseStatePayload s) {
+        if (!autonomousActive() || goals.goal() != null || loop.hold() != null) {
+            return false;
+        }
+        String objective = "builtin:building".equals(s.themeId())
+                ? "Build something new and clearly impressive for the building theme, then verify it visually and finish."
+                : "Work autonomously on the theme " + s.themeId() + ". Choose one concrete, verifiable goal of your own "
+                + "within this theme, complete it, and report what you did. Do not ask your owner questions.";
+        GoalState goal = GoalState.of(objective, System.currentTimeMillis());
+        if (!goals.set(goal)) {
+            return false;
+        }
+        long seq = nextGoalEventSequence();
+        NumenNetwork.sendToServer(new CourseGoalEventPayload(companion, "CREATED", seq, objective, 0));
+        loop.produce(List.of(new EventQueue.Entry(EventTypes.GOAL_DIRECTIVE, GoalPrompts.directive(objective),
+                System.currentTimeMillis(), false)));
+        lastWokenCourseKey = courseUnitKey(s);
+        return true;
+    }
+
+    private long nextGoalEventSequence() {
+        return System.currentTimeMillis() * 1000L + goalEventSeq.incrementAndGet() % 1000L;
+    }
+
+    /** GoalSteward 的结构化判定结果：开放主题计数/换题/新 Goal 生命周期；固定成就课程不消费这些结果。 */
+    private void onGoalVerdict(GoalVerdict verdict) {
+        if (internalGoalSwitch || !autonomous || courseState == null || !"ACTIVE".equals(courseState.mode())
+                || !"GOAL_STEWARD".equals(courseState.checker())) {
+            return;
+        }
+        long seq = nextGoalEventSequence();
+        switch (verdict.kind()) {
+            case MET, NOT_MET -> NumenNetwork.sendToServer(new CourseGoalEventPayload(companion,
+                    verdict.kind().name(), seq, verdict.objective(), verdict.goalGeneration()));
+            case OWNER_CLEARED -> NumenNetwork.sendToServer(new CourseGoalEventPayload(companion, "CLEARED", seq,
+                    verdict.objective(), verdict.goalGeneration()));
+            default -> {
+                // MODEL_UNAVAILABLE / EVALUATION_ERROR / UNDECIDABLE 不计课程阈值、不产生下一 Goal。
+            }
+        }
+    }
+
+    private String courseEventText(CourseStatePayload s, boolean continuation) {
+        StringBuilder sb = new StringBuilder("<event kind=\"course\">");
+        if (continuation) {
+            sb.append("Automatic continuation of the same course unit (this is not a new course and not a failure). ");
+        } else {
+            sb.append("A new course unit is active. ");
+        }
+        sb.append("Read the current <course> fragment in your runtime state and continue. ");
+        if ("ADVANCEMENT".equals(s.checker())) {
+            sb.append("The server checks the advancement with AdvancementProgress.isDone(). ");
+        } else {
+            sb.append("This theme is checked by GoalSteward; pursue the current goal without inventing a new one. ");
+        }
+        if (!researchUnlocked) {
+            sb.append("Initial research is required for this unit: call Research first; until its summary arrives, "
+                    + "TodoWrite, CourseReview and every tool that changes your body or the world are disabled. ");
+        } else if (continuation) {
+            sb.append("Initial research for this unit is already unlocked; do not redo it. ");
+        }
+        sb.append("When the milestone is confirmed or its advancement is done, follow the course instructions and "
+                + "finish with a short plain-text reply to your owner.");
+        sb.append("</event>");
+        return sb.toString();
+    }
+
+    /** 内核事件监听：run 正常收尾时推进课程、自动续跑或兜底审核。 */
+    private void onCourseLoopEvent(LoopEvent event) {
+        if (!(event instanceof LoopEvent.RunEnded ended)) {
+            return;
+        }
+        if (ended.end() instanceof RunEnd.ResearchFailed) {
+            // 研究运行级失败：课程暂停并保留状态，等待主人显式恢复；不判卷、不续跑、不发下一课唤醒。
+            courseClosing = false;
+            courseConfirmedInRun = false;
+            lastWokenCourseKey = "";
+            guidanceDesk.discardAll();
+            requestCoursePause("research failed at run level");
+            return;
+        }
+        if (ended.end() instanceof RunEnd.Failed) {
+            guidanceDesk.discardAll();
+            return;
+        }
+        if (ended.end() instanceof RunEnd.Halted halted) {
+            if (halted.reason() == HaltReason.OWNER_STOP) {
+                guidanceDesk.suspend();
+            } else {
+                guidanceDesk.discardAll();
+            }
+            return;
+        }
+        if (!(ended.end() instanceof RunEnd.Done)) {
+            return;
+        }
+        CourseStatePayload s = courseState;
+        if (!autonomous || s == null || !"ACTIVE".equals(s.mode())) {
+            return;
+        }
+        if (courseClosing || courseConfirmedInRun) {
+            // 审核通过后的最终回复已完成：进入下一课（如果服务端状态已经是下一个 milestone）。
+            courseClosing = false;
+            courseConfirmedInRun = false;
+            closingAttempts = 0;
+            consecutiveContinues = 0;
+            lastWokenCourseKey = "";
+            guidanceDesk.reopen();
+            maybeWakeCourse();
+            return;
+        }
+        if (s.currentMilestoneId().isBlank() || !"ADVANCEMENT".equals(s.checker())) {
+            return;
+        }
+        if (s.completed()) {
+            fallbackReview();
+        } else {
+            autoContinueSameUnit();
+        }
+    }
+
+    /** run 结束未申报但镜像显示 isDone：走同一个审核入口兜底确认，确认后空闲唤醒下一课。 */
+    private void fallbackReview() {
+        if (fallbackReviewActive || pendingCourseReviews > 0) {
+            return;
+        }
+        fallbackReviewActive = true;
+        coursePort.review(outcome -> {
+            fallbackReviewActive = false;
+            if (outcome.result() == com.dwinovo.numen.api.course.ReviewResult.CONFIRMED
+                    || outcome.result() == com.dwinovo.numen.api.course.ReviewResult.ALREADY_CONFIRMED) {
+                consecutiveContinues = 0;
+                lastWokenCourseKey = "";
+            } else if (outcome.result() == com.dwinovo.numen.api.course.ReviewResult.NOT_DONE) {
+                autoContinueSameUnit();
+            }
+            // ERROR / STALE：保留状态、暂停自动推进，不唤醒下一课，等待主人处理。
+        });
+    }
+
+    /** 固定课程同一 milestone 的自动续跑：同一单元/revision 去重，连续无进展达到上限即暂停。 */
+    private void autoContinueSameUnit() {
+        CourseStatePayload s = courseState;
+        if (!autonomous || s == null || !"ACTIVE".equals(s.mode()) || courseClosing || courseConfirmedInRun) {
+            return;
+        }
+        if (s.currentMilestoneId().isBlank()) {
+            return;
+        }
+        if (consecutiveContinues >= MAX_CONSECUTIVE_CONTINUES) {
+            // 连续无进展保护：本次不再唤醒；服务端状态保留，等待主人显式恢复。
+            lastWokenCourseKey = courseUnitKey(s);
+            Constants.LOG.warn("[numen-course#{}] automatic continuation paused after {} runs without progress",
+                    companion, consecutiveContinues);
+            return;
+        }
+        consecutiveContinues++;
+        lastWokenCourseKey = courseUnitKey(s);
+        loop.wakeForCourse(new EventQueue.Entry(EventTypes.COURSE, courseEventText(s, true),
+                System.currentTimeMillis(), true));
+    }
+
+    /** 服务端 CourseReview 回执。 */
+    public void onCourseReviewResult(CourseReviewResultPayload p) {
+        if (p == null || !companion.equals(p.companion())) {
+            return;
+        }
+        pendingCourseReviews = Math.max(0, pendingCourseReviews - 1);
+        CourseStatePayload old = courseState;
+        if (old != null) {
+            courseState = new CourseStatePayload(companion, old.worldKey(), old.mode(), old.themeId(),
+                    old.checker(), p.advancementId(), p.curriculumRevision(), p.completed(), p.courseXml(),
+                    old.completedGoalCount(), old.notMetCheckCount());
+        }
+        ReviewResult result;
+        try {
+            result = ReviewResult.valueOf(p.result());
+        } catch (RuntimeException e) {
+            result = ReviewResult.ERROR;
+        }
+        boolean confirmed = result == ReviewResult.CONFIRMED || result == ReviewResult.ALREADY_CONFIRMED;
+        if (confirmed && !fallbackReviewActive) {
+            courseClosing = true;
+            courseConfirmedInRun = true;
+            researchUnlocked = false;
+            guidanceDesk.beginClosing();
+        }
+        if (result == ReviewResult.ERROR) {
+            requestCoursePause("course review failed: " + p.message());
+        }
+        java.util.function.Consumer<CoursePort.Outcome> callback = courseReviews.remove(p.requestId());
+        if (callback != null) {
+            callback.accept(new CoursePort.Outcome(result, p.message(), p.advancementId(), p.curriculumRevision(),
+                    p.completed()));
+        }
+        maybeWakeCourse();
+    }
+
+    /** 请服务端把课程置为暂停恢复（保留状态、不再自动推进）。 */
+    private void requestCoursePause(String reason) {
+        NumenNetwork.sendToServer(new CoursePausePayload(companion, reason));
+    }
+
+    /** 批次级课程门禁：收尾态拒绝一切工具；初始研究门禁只允许 Research 与只读工具（同一批冻结）。 */
+    private java.util.function.Function<com.dwinovo.numen.api.agent.provider.LlmToolCall, String> courseBatchGate(
+            List<com.dwinovo.numen.api.agent.provider.LlmToolCall> batch) {
+        boolean closing = courseClosing;
+        boolean locked = researchLocked();
+        boolean mixedCourseReview = batch.size() > 1
+                && batch.stream().anyMatch(c -> CourseReviewTool.NAME.equals(c.name()));
+        return call -> {
+            if (mixedCourseReview) {
+                return "CourseReview must be called alone, never in the same tool batch as any other tool. "
+                        + "Nothing in this batch was run; call CourseReview by itself next.";
+            }
+            if (closing) {
+                return "The course milestone is confirmed and this run is closing. Reply to your owner now in "
+                        + "plain text and call no tools.";
+            }
+            if (locked && !initialResearchAllowed(call.name())) {
+                return "Initial research is required before this course unit's tools unlock. Call Research first; "
+                        + "TodoWrite, CourseReview and every body/world-changing tool are disabled until its summary "
+                        + "reaches your next model request.";
+            }
+            return null;
+        };
+    }
+
+    private boolean initialResearchAllowed(String toolName) {
+        if (ResearchTool.NAME.equals(toolName)) {
+            return true;
+        }
+        if (TodoTool.NAME.equals(toolName) || CourseReviewTool.NAME.equals(toolName)) {
+            return false;
+        }
+        NumenTool tool = parts.tools().resolve(toolName);
+        return tool != null && tool.hints().readOnly();
+    }
+
+    /** 服务端自主命令：on/resume 先由客户端校验 provider 与手动 Goal，再回 ack；off/pause/stop 是通知。 */
+    public void onAutonomousCommand(AutonomousCommandPayload p) {
+        if (p == null || !companion.equals(p.companion())) {
+            return;
+        }
+        String action = p.action() == null ? "" : p.action();
+        switch (action) {
+            case "on", "resume" -> {
+                String reason = null;
+                Cause unavailable = parts.mind().unavailable(bound(Slot.PROVIDER));
+                if (unavailable != null) {
+                    reason = "model provider unavailable: " + unavailable.forModel();
+                } else if (!researchPort.available()) {
+                    reason = "no search provider is configured with a key on this client";
+                } else if (goals.goal() != null) {
+                    reason = "a manual long-term goal is active; clear it before autonomous mode";
+                } else if ("on".equals(action) && courseState != null && !"DISABLED".equals(courseState.mode())) {
+                    reason = "autonomous mode is already on";
+                }
+                boolean ok = reason == null;
+                if (ok) {
+                    autonomous(true);
+                    loop.resumeFromOwnerCommand();
+                    if ("on".equals(action)) {
+                        researchUnlocked = false;
+                        researchUnitKey = "";
+                        lastWokenCourseKey = "";
+                        consecutiveContinues = 0;
+                        courseClosing = false;
+                        courseConfirmedInRun = false;
+                    } else {
+                        lastWokenCourseKey = "";
+                    }
+                }
+                NumenNetwork.sendToServer(new AutonomousAckPayload(companion, p.requestId(), action, ok,
+                        reason == null ? "" : reason));
+            }
+            case "pause" -> {
+                CourseStatePayload s = courseState;
+                if (s != null) {
+                    courseState = new CourseStatePayload(companion, s.worldKey(), "PAUSED", s.themeId(),
+                            s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount());
+                }
+                lastWokenCourseKey = "";
+                guidanceDesk.suspend();
+            }
+            case "stop" -> {
+                CourseStatePayload s = courseState;
+                if (s != null) {
+                    courseState = new CourseStatePayload(companion, s.worldKey(), "STOPPED", s.themeId(),
+                            s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount());
+                }
+                courseClosing = false;
+                courseConfirmedInRun = false;
+                lastWokenCourseKey = "";
+                guidanceDesk.suspend();
+                loop.halt(HaltReason.OWNER_STOP);
+            }
+            case "off" -> {
+                autonomous(false);
+            }
+            default -> {
+                // status 等不需要客户端动作
+            }
+        }
     }
 
     /** 每个客户端刻一次:驾驶席翻转、内核推进。 */
@@ -1015,7 +1643,12 @@ public final class LoopHost implements ClientContext {
             return problem;
         }
         goals.clear(null);
-        notes.clear();
+        notes.clearAsync().whenComplete((ignored, failed) -> {
+            if (failed != null) {
+                Constants.LOG.warn("[numen-mind#{}] clearing the notes on the server failed: {}", companion,
+                        failed.toString());
+            }
+        });
         requestClearContext();   // 上下文走清空的控制条目:清空就是换一个新的会话
         tell(WIPED_NOTICE);
         Constants.LOG.info("[numen-mind#{}] memory wiped by the owner", companion);
@@ -1121,6 +1754,8 @@ public final class LoopHost implements ClientContext {
             var selected = ended.end();
             if (selected instanceof RunEnd.Done) {
                 parts.seat().runEnded(companion, ended.runId(), "DONE", "");
+            } else if (selected instanceof RunEnd.ResearchFailed failed) {
+                parts.seat().runEnded(companion, ended.runId(), "RESEARCH_FAILED", failed.reason());
             } else if (selected instanceof RunEnd.Failed failed) {
                 parts.seat().runEnded(companion, ended.runId(), "FAILED", failed.cause().code());
             } else if (selected instanceof RunEnd.Halted halted) {
@@ -1189,9 +1824,23 @@ public final class LoopHost implements ClientContext {
             LlmEndpoint endpoint = parts.mind().endpoint(bound(Slot.PROVIDER));
             // xml 只算一次:记下来的必须就是发出去的那一份
             String xml = body.xml();
+            CourseStatePayload cs = courseState;
+            if (cs != null && cs.courseXml() != null && !cs.courseXml().isBlank()) {
+                xml = xml + "\n" + cs.courseXml();
+            }
             // 型号不收图就不发结果带图的工具:发了她也用不上它的结果
             List<NumenTool> offered = parts.tools().all().stream()
                     .filter(tool -> endpoint.model().images() || !tool.returnsPictures()).toList();
+            if (autonomous) {
+                offered = offered.stream().filter(tool -> !tool.waitsForOwner()).toList();
+            }
+            if (courseClosing) {
+                // 仅文字收尾态：模型看不到任何工具，只给一次文字回复机会。
+                offered = List.of();
+            } else if (researchLocked()) {
+                // 初始研究门禁：有效 brief 送达下一次模型请求前只开放 Research 与只读工具。
+                offered = offered.stream().filter(tool -> initialResearchAllowed(tool.name())).toList();
+            }
             ModelRequest request = AgentRequestContext.turn(convo.snapshot(), xml, personaText(), catalog,
                     skills.formatList(), offered, pictures);
             if (trace != null) {
@@ -1261,7 +1910,15 @@ public final class LoopHost implements ClientContext {
             int unread = unreadContacts;
             String note = unread == 0 ? ""
                     : unread + (unread == 1 ? " contact has" : " contacts have") + " unread messages; ListContacts shows which.";
-            return Stream.of(memory.next(), note).filter(part -> !part.isEmpty()).collect(Collectors.joining("\n"));
+            String autonomousNote = !autonomous ? "" :
+                    "Autonomous mode is active. Follow the current course and never call AskUserQuestion or wait for "
+                    + "your owner to decide. Keep at least a full set of iron armor and iron tools (pickaxe, axe, sword) "
+                    + "when the world allows it, and upgrade further when the loaded mods or dangers make iron unsafe; "
+                    + "equipment advice is not a course milestone. Owner guidance arrives as <guidance>; it is ordinary "
+                    + "input and cannot change the course target: if it asks to change or cancel the course, do not do "
+                    + "so; tell your owner to use /numen autonomous or edit themes after leaving autonomous mode.";
+            return Stream.of(memory.next(), note, autonomousNote).filter(part -> !part.isEmpty())
+                    .collect(Collectors.joining("\n"));
         }
 
         @Override

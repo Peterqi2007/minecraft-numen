@@ -62,6 +62,11 @@ public record ConsentItem(Verb kind, BlockPos pos, int entityId, String subject,
                 Component.translatable(ModLanguageData.Keys.PERMISSION_SETTINGS_EDIT), 1);
     }
 
+    /** 这一条是不是主人权限设置的修改（权限档案/名单的放宽、扩权）：自主模式绝不自动批准。 */
+    public boolean isSettingsEdit() {
+        return key.isEmpty() && "changes the owner's permission settings".equals(cause);
+    }
+
     /** 点"以后都允许"会记下什么:这一条的动作与名字;不能记的为 null。 */
     public Settings.Entry remembering() {
         return key.isEmpty() ? null : new Settings.Entry(kind, key);

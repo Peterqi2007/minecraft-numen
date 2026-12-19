@@ -403,30 +403,26 @@ final class Seat {
     // ---- 记忆 ----
 
     /** 这条连接放进一条记忆。失败同 {@link #append}:记下原因、这条连接被请下座位,重新坐上来读到的才是服务端的现状。 */
-    void putMemory(SeatConnection by, NoteBook.Note note) {
-        writeMemory(by, "put a memory", tx -> HerMemory.put(tx, companion, note, System.currentTimeMillis()));
+    CompletableFuture<Void> putMemory(SeatConnection by, NoteBook.Note note) {
+        return writeMemory(by, "put a memory", tx -> HerMemory.put(tx, companion, note, System.currentTimeMillis()));
     }
 
-    void forgetMemory(SeatConnection by, String name) {
-        writeMemory(by, "forget a memory", tx -> HerMemory.forget(tx, companion, name));
+    CompletableFuture<Void> forgetMemory(SeatConnection by, String name) {
+        return writeMemory(by, "forget a memory", tx -> HerMemory.forget(tx, companion, name));
     }
 
-    void clearMemory(SeatConnection by) {
-        writeMemory(by, "clear her memories", tx -> HerMemory.clear(tx, companion));
+    CompletableFuture<Void> clearMemory(SeatConnection by) {
+        return writeMemory(by, "clear her memories", tx -> HerMemory.clear(tx, companion));
     }
 
-    private void writeMemory(SeatConnection by, String what, java.util.function.Consumer<com.dwinovo.numen.api.db.Tx> change) {
+    private CompletableFuture<Void> writeMemory(SeatConnection by, String what, java.util.function.Consumer<com.dwinovo.numen.api.db.Tx> change) {
         if (!holds(by, "changed the memories of")) {
-            return;
+            return CompletableFuture.failedFuture(SeatErrors.noSeat(companion));
         }
-        database().write(tx -> {
+        return database().write(tx -> {
             change.accept(tx);
             return null;
-        }).whenComplete((done, failed) -> {
-            if (failed != null) {
-                lose(by, what, failed);
-            }
-        });
+        }).thenApply(done -> null);
     }
 
     /** 一条记忆的整条;没有这一条是 {@code null}。 */

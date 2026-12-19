@@ -18,4 +18,10 @@ public sealed interface RunEnd {
 
     /** 被 {@link AgentLoop#halt} 切断。 */
     record Halted(HaltReason reason) implements RunEnd {}
+
+    /**
+     * 受信任的工具报告了研究运行级失败（例如搜索 provider 不可用、预算耗尽、证据不足）。
+     * 当前 run 不再请求模型，也不再执行同一批剩下的调用；GoalSteward 不判卷。
+     */
+    record ResearchFailed(String reason) implements RunEnd {}
 }

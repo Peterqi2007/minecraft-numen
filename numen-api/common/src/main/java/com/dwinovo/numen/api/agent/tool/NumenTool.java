@@ -38,6 +38,14 @@ public interface NumenTool extends IToolSpec {
     }
 
     /**
+     * 这条结果是不是受信任的运行级失败（例如内置 Research 的 provider 失败）。默认 false；
+     * 只有内置在本模块的可信工具可以覆盖它，外接 MCP 工具与普通文本不会触发 run 结束。
+     */
+    default boolean reportsRunFailure(String resultJson) {
+        return false;
+    }
+
+    /**
      * 这一次调用在主人的面板上读作什么:一句短话,没有值得说的是空串。面板上的工具条与"她在干什么"都问它,
      * 一次调用读成什么只有工具自己知道。
      */

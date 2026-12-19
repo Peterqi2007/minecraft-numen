@@ -27,6 +27,11 @@ import java.util.List;
  */
 public final class ToolOutcome {
 
+    /** 信封里表示“这次工具失败要结束整个 run”的字段名。只有受信任的内置工具才会写它。 */
+    public static final String RUN_END = "runEnd";
+    /** 研究运行级失败：AgentLoop 以 {@code RunEnd.ResearchFailed} 结束当前 run。 */
+    public static final String RESEARCH_FAILED = "RESEARCH_FAILED";
+
     private ToolOutcome() {}
 
     /** 一条成功结果 {@code {"success":true,"message":…}}:只管大脑自己的事的工具(技能、计划、札记)回的就是这个形状。 */
@@ -66,6 +71,29 @@ public final class ToolOutcome {
         result.addProperty("success", false);
         result.addProperty("message", message);
         return result.toString();
+    }
+
+    /**
+     * 一条研究运行级失败结果：普通失败之外额外标记 {@code runEnd=RESEARCH_FAILED}。
+     * 只有受信任的内置研究工具可以产生它（见 {@code NumenTool.reportsRunFailure}）。
+     */
+    public static String researchFailed(String message) {
+        JsonObject result = new JsonObject();
+        result.addProperty("success", false);
+        result.addProperty("message", message);
+        result.addProperty(RUN_END, RESEARCH_FAILED);
+        return result.toString();
+    }
+
+    /** 这条结果信封是否要求结束当前 run；不是返回 {@code null}。 */
+    public static String runEnd(String result) {
+        JsonObject envelope = envelope(result);
+        if (envelope == null || !envelope.has(RUN_END)) {
+            return null;
+        }
+        JsonElement runEnd = envelope.get(RUN_END);
+        return runEnd.isJsonPrimitive() && runEnd.getAsJsonPrimitive().isString()
+                ? runEnd.getAsString() : null;
     }
 
     /**

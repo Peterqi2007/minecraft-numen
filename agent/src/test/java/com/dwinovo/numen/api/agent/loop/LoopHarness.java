@@ -159,6 +159,8 @@ public abstract class LoopHarness {
         public final Set<String> parked = new LinkedHashSet<>(Set.of(EXTERNAL_CALL));
         public final List<LlmToolCall> batch = new ArrayList<>();
         public final List<Boolean> cancels = new ArrayList<>();
+        /** 测试里认定为受信任运行级失败来源的调用 id。 */
+        public final Set<String> trustedCalls = new LinkedHashSet<>();
         /** 转来的输入,依次:条目类型与它急不急。 */
         public final List<String> arrivals = new ArrayList<>();
         public Sink sink;
@@ -185,6 +187,12 @@ public abstract class LoopHarness {
             ids.forEach(parked::remove);
             batch.clear();
             return ids;
+        }
+
+        @Override
+        public boolean trustsRuntimeFailure(LlmToolCall call, String resultJson) {
+            return trustedCalls.contains(call.id())
+                    && com.dwinovo.numen.api.agent.llm.ToolOutcome.runEnd(resultJson) != null;
         }
 
         /** 结算一个调用;这批全部结算就报 settled。{@code via} 让测试模拟切断之后才迟到的结果。 */

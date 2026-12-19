@@ -244,6 +244,35 @@ public final class NumenNetwork {
                 com.dwinovo.numen.api.network.payload.ConsentRequestPayload::read,
                 com.dwinovo.numen.api.network.payload.ConsentRequestPayload::handle);
 
+        // P3 课程与自主模式:服务端权威状态、CourseReview 请求/结果、自主命令/握手。
+        toClient(com.dwinovo.numen.api.network.payload.CourseStatePayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseStatePayload::read,
+                com.dwinovo.numen.api.network.payload.CourseStatePayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.CourseReviewPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseReviewPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseReviewPayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.CoursePausePayload.ID,
+                com.dwinovo.numen.api.network.payload.CoursePausePayload::read,
+                com.dwinovo.numen.api.network.payload.CoursePausePayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.CourseAdminPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseAdminPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseAdminPayload::handle);
+        toClient(com.dwinovo.numen.api.network.payload.CourseAdminResultPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseAdminResultPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseAdminResultPayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.CourseGoalEventPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseGoalEventPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseGoalEventPayload::handle);
+        toClient(com.dwinovo.numen.api.network.payload.CourseReviewResultPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseReviewResultPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseReviewResultPayload::handle);
+        toClient(com.dwinovo.numen.api.network.payload.AutonomousCommandPayload.ID,
+                com.dwinovo.numen.api.network.payload.AutonomousCommandPayload::read,
+                com.dwinovo.numen.api.network.payload.AutonomousCommandPayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.AutonomousAckPayload.ID,
+                com.dwinovo.numen.api.network.payload.AutonomousAckPayload::read,
+                com.dwinovo.numen.api.network.payload.AutonomousAckPayload::handle);
+
         // C→S: 主人在答复框上的答复(只认主人)。
         toServer(
                 com.dwinovo.numen.api.network.payload.ConsentReplyPayload.ID,

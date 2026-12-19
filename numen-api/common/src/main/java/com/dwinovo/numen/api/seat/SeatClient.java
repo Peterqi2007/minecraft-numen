@@ -306,27 +306,23 @@ public final class SeatClient {
 
     // ---- 记忆 ----
 
-    /** 放进一条记忆(整条,同名的换掉)。通知,与别的写同一个顺序;不等答复。 */
-    public void putMemory(UUID companion, NoteBook.Note note) {
-        JsonObject params = new JsonObject();
-        params.addProperty("companion", companion.toString());
-        params.add("memory", HerMemory.toJson(note));
-        notifyServer(SeatMethods.MEMORY_PUT, params);
+    /** 放进一条记忆(整条,同名的换掉);只有服务端数据库提交成功才完成。 */
+    public CompletableFuture<Void> putMemory(UUID companion, NoteBook.Note note) {
+        JsonObject extra = new JsonObject();
+        extra.add("memory", HerMemory.toJson(note));
+        return call(SeatMethods.MEMORY_PUT, companion, extra).thenApply(o -> null);
     }
 
-    /** 忘掉一条记忆。通知。 */
-    public void forgetMemory(UUID companion, String name) {
-        JsonObject params = new JsonObject();
-        params.addProperty("companion", companion.toString());
-        params.addProperty("name", name);
-        notifyServer(SeatMethods.MEMORY_FORGET, params);
+    /** 忘掉一条记忆;只有服务端数据库提交成功才完成。 */
+    public CompletableFuture<Void> forgetMemory(UUID companion, String name) {
+        JsonObject extra = new JsonObject();
+        extra.addProperty("name", name);
+        return call(SeatMethods.MEMORY_FORGET, companion, extra).thenApply(o -> null);
     }
 
-    /** 全忘了。通知。 */
-    public void clearMemory(UUID companion) {
-        JsonObject params = new JsonObject();
-        params.addProperty("companion", companion.toString());
-        notifyServer(SeatMethods.MEMORY_CLEAR, params);
+    /** 全忘了;只有服务端数据库提交成功才完成。 */
+    public CompletableFuture<Void> clearMemory(UUID companion) {
+        return call(SeatMethods.MEMORY_CLEAR, companion, new JsonObject()).thenApply(o -> null);
     }
 
     /** 一条记忆的整条,带正文;没有这一条完成成 {@code null}。 */

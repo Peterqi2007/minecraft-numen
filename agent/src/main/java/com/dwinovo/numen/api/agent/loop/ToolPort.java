@@ -32,11 +32,27 @@ public interface ToolPort {
      */
     List<String> cancel(boolean stopBody);
 
+    /**
+     * 这个调用刚交回的结果是不是一条受信任的运行级失败（只有内置可信工具能触发）。
+     * 默认 false：普通工具结果、外接工具与自然语言错误文本都不能结束 run。
+     */
+    default boolean trustsRuntimeFailure(LlmToolCall call, String resultJson) {
+        return false;
+    }
+
     /** 结果回报口。回调在内核的线程上。 */
     interface Sink {
         void started(LlmToolCall call);
 
         void finished(LlmToolCall call, String resultJson);
+
+        /**
+         * 刚结算的这条结果是否要求整批停止派发（研究运行级失败）。默认 false；
+         * 实现决定 true 后，SerialCalls 会把余下调用逐条以“未执行”结算，不再调下一个。
+         */
+        default boolean stopsBatch(LlmToolCall call, String resultJson) {
+            return false;
+        }
 
         /**
          * 程序 {@code program} 怎么结束的、它每次 API 调用的结局(结构化的,不在回执的文字里;评测读它)。在 {@link #finished} 之前;

@@ -106,36 +106,59 @@ public final class GoalPrompts {
                         last);
     }
 
+    /** 评估器的一句话回复是怎么判的。{@link #UNDECIDABLE} 是明确拒绝猜测的结果，不是“未达成”。 */
+    public enum VerdictKind {
+        MET,
+        NOT_MET,
+        UNDECIDABLE
+    }
+
     /** 评估器的一句话回复。 */
-    public record Verdict(boolean met, String reason) {}
+    public record Verdict(VerdictKind kind, String reason) {
+
+        public boolean met() {
+            return kind == VerdictKind.MET;
+        }
+
+        public boolean notMet() {
+            return kind == VerdictKind.NOT_MET;
+        }
+
+        public boolean undecidable() {
+            return kind == VerdictKind.UNDECIDABLE;
+        }
+    }
 
     /**
      * 读评估器的回复。
      *
-     * <p>读不懂就当<b>没达成</b>:多跑一轮只是费点 token,提前收工是把没做完的活儿当成
-     * 做完了。两种错的代价不对等。
+     * <p><b>严格解析，读不懂就记 {@link VerdictKind#UNDECIDABLE}，绝不悄悄算成“未达成”。</b>
+     * 只接受整段回复里唯一一行、以大写 {@code MET:} 或 {@code NOT_MET:} 开头的判词；
+     * {@code METADATA}、夹带自然语言的混合回复、大小写或标点漂移、空回复都不可判定。
+     * 这样调用方（开放主题课程）既不会把含混输出计进未达成阈值，也不会把 {@code METADATA}
+     * 当成达成。
      */
     public static Verdict readVerdict(String reply) {
         String text = reply == null ? "" : reply.strip();
-        for (String line : text.split("\n")) {
-            String t = line.strip();
-            // NOT_MET 里含着 MET:先认长的、再认短的。
-            if (t.regionMatches(true, 0, NOT_MET, 0, NOT_MET.length())) {
-                return new Verdict(false, tail(t, NOT_MET));
-            }
-            if (t.regionMatches(true, 0, MET, 0, MET.length())) {
-                return new Verdict(true, tail(t, MET));
-            }
+        if (text.isEmpty()) {
+            return new Verdict(VerdictKind.UNDECIDABLE, "cannot tell (the evaluator gave no answer)");
         }
-        return new Verdict(false, text.isEmpty() ? "cannot tell (the evaluator gave no answer)" : text);
+        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) {
+            return new Verdict(VerdictKind.UNDECIDABLE, "cannot tell (the evaluator's answer was not a single verdict line)");
+        }
+        // NOT_MET 里含着 MET：先认长的、再认短的；都必须紧跟着英文冒号。
+        if (text.startsWith(NOT_MET + ":")) {
+            return new Verdict(VerdictKind.NOT_MET, tail(text, NOT_MET));
+        }
+        if (text.startsWith(MET + ":")) {
+            return new Verdict(VerdictKind.MET, tail(text, MET));
+        }
+        return new Verdict(VerdictKind.UNDECIDABLE, "cannot tell (no clear MET: or NOT_MET: verdict)");
     }
 
     /** 去掉前缀和它后面的冒号/空白。 */
     private static String tail(String line, String prefix) {
-        String rest = line.substring(prefix.length()).strip();
-        if (rest.startsWith(":") || rest.startsWith("：")) {
-            rest = rest.substring(1).strip();
-        }
+        String rest = line.substring(prefix.length() + 1).strip();
         return rest.isEmpty() ? "(no reason given)" : rest;
     }
 

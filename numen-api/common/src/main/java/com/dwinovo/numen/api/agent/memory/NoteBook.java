@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.IntSupplier;
 
 /**
@@ -39,6 +40,10 @@ public final class NoteBook {
 
     /** 札记只有三种,索引里按它标出来。 */
     public static final List<String> TYPES = List.of("owner", "world", "lesson");
+    /** 一条札记的 description(索引行)上限;超过直接拒绝,避免把索引撑爆。 */
+    public static final int MAX_DESCRIPTION_CHARS = 240;
+    /** 注入模型的索引总字数上限;超过时截断并给出可行动提示。 */
+    public static final int MAX_INDEX_CHARS = 8000;
 
     /** 不写类型时记成哪一种:多数札记记的是看到的地方与东西。 */
     public static final String DEFAULT_TYPE = "world";
@@ -61,13 +66,13 @@ public final class NoteBook {
     public interface Shelf {
 
         /** 放进一条;同名的整条换掉。 */
-        void put(Note note);
+        CompletableFuture<Void> put(Note note);
 
         /** 忘掉一条。 */
-        void forget(String name);
+        CompletableFuture<Void> forget(String name);
 
         /** 全忘了。 */
-        void clear();
+        CompletableFuture<Void> clear();
 
         /** 一条的正文;没有这一条是 {@code null}。 */
         CompletableFuture<Note> get(String name);
@@ -142,9 +147,17 @@ public final class NoteBook {
         }
         StringBuilder sb = new StringBuilder();
         sb.append("<memory count=\"").append(notes.size()).append('/').append(SOFT_MAX).append("\">\n");
+        boolean truncated = false;
         for (Header n : notes) {
-            sb.append(n.name()).append(" | D").append(n.day()).append(' ').append(n.type())
-                    .append(" | ").append(n.description()).append('\n');
+            String line = n.name() + " | D" + n.day() + " " + n.type() + " | " + n.description() + "\n";
+            if (sb.length() + line.length() + 16 > MAX_INDEX_CHARS) {
+                truncated = true;
+                break;
+            }
+            sb.append(line);
+        }
+        if (truncated) {
+            sb.append("(memory index truncated: too many or too long notes; merge or forget notes to see the rest)\n");
         }
         sb.append("</memory>");
         return sb.toString();
@@ -178,21 +191,40 @@ public final class NoteBook {
      * @param name 没点名({@code null})时用还没用过的 {@code note-N} 里最小的那个
      * @return 记下的这一条
      */
-    public synchronized Note write(String name, String description, String type, String content) {
-        String slug = name == null ? freeName() : slug(name);
-        if (slug.isEmpty()) {
-            throw new IllegalArgumentException("name must contain letters or digits");
+    public Note write(String name, String description, String type, String content) {
+        return writeAsync(name, description, type, content).join();
+    }
+
+    /**
+     * 写入一条札记，但只有在服务端确认持久化之后才更新本地索引并完成。失败时旧索引保持不变，
+     * 工具据此向模型报告失败而不是“已记住”。
+     */
+    public CompletableFuture<Note> writeAsync(String name, String description, String type, String content) {
+        final String slug;
+        final Note note;
+        synchronized (this) {
+            slug = name == null ? freeName() : slug(name);
+            if (slug.isEmpty()) {
+                throw new IllegalArgumentException("name must contain letters or digits");
+            }
+            if (description == null || description.isBlank()) {
+                throw new IllegalArgumentException("description is required — it is the whole index line");
+            }
+            // 索引行按定义就是一行:她写成多行的话,换行会把索引弄乱。
+            String line = description.strip().replaceAll("\\s*\\R\\s*", " ");
+            if (line.length() > MAX_DESCRIPTION_CHARS) {
+                throw new IllegalArgumentException("description is too long (" + line.length() + " chars); keep the "
+                        + "index line at most " + MAX_DESCRIPTION_CHARS + " chars and put details in content");
+            }
+            note = new Note(slug, line, type, today.getAsInt(), content == null ? "" : content.strip());
         }
-        if (description == null || description.isBlank()) {
-            throw new IllegalArgumentException("description is required — it is the whole index line");
-        }
-        // 索引行按定义就是一行:她写成多行的话,换行会把索引弄乱。
-        String line = description.strip().replaceAll("\\s*\\R\\s*", " ");
-        Note note = new Note(slug, line, type, today.getAsInt(), content == null ? "" : content.strip());
-        headers.put(slug, note.header());
-        revision++;
-        shelf.put(note);
-        return note;
+        return shelf.put(note).thenApply(ignored -> {
+            synchronized (this) {
+                headers.put(slug, note.header());
+                revision++;
+            }
+            return note;
+        });
     }
 
     /** 还没用过的 {@code note-N} 里 N 最小的那个名字。 */
@@ -205,21 +237,40 @@ public final class NoteBook {
     }
 
     /** 忘掉一条;没有这条返回 false。 */
-    public synchronized boolean forget(String name) {
-        String slug = slug(name);
-        if (slug.isEmpty() || headers.remove(slug) == null) {
-            return false;
+    public boolean forget(String name) {
+        return forgetAsync(name).join();
+    }
+
+    /** 忘掉一条；服务端确认持久化之后才从本地索引移除。 */
+    public CompletableFuture<Boolean> forgetAsync(String name) {
+        final String slug = slug(name);
+        synchronized (this) {
+            if (slug.isEmpty() || !headers.containsKey(slug)) {
+                return CompletableFuture.completedFuture(false);
+            }
         }
-        revision++;
-        shelf.forget(slug);
-        return true;
+        return shelf.forget(slug).thenApply(ignored -> {
+            synchronized (this) {
+                headers.remove(slug);
+                revision++;
+            }
+            return true;
+        });
     }
 
     /** 全忘了(主人清空她的记忆)。 */
-    public synchronized void clear() {
-        headers.clear();
-        revision++;
-        shelf.clear();
+    public void clear() {
+        clearAsync().join();
+    }
+
+    /** 清空；服务端确认持久化之后才清本地索引。 */
+    public CompletableFuture<Void> clearAsync() {
+        return shelf.clear().thenRun(() -> {
+            synchronized (this) {
+                headers.clear();
+                revision++;
+            }
+        });
     }
 
     /**

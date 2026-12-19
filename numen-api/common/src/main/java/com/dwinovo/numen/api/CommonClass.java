@@ -28,6 +28,7 @@ public class CommonClass {
         // 读库那一步排在开库之后:onStarting 的步骤按登记先后跑
         com.dwinovo.numen.api.entity.CompanionRegistry.register();
         com.dwinovo.numen.api.permission.PermissionStore.register();
+        com.dwinovo.numen.api.course.CourseServer.register();
         com.dwinovo.numen.api.task.Timers.register();
         com.dwinovo.numen.api.seat.ServerSeats.register();
     }
@@ -80,6 +81,8 @@ public class CommonClass {
         ToolRegistry.register(new com.dwinovo.numen.api.agent.tool.ContactTools.ListContacts());
         ToolRegistry.register(new com.dwinovo.numen.api.agent.tool.ContactTools.ReadMessages());
         ToolRegistry.register(new com.dwinovo.numen.api.agent.tool.ContactTools.SendMessage());
+        ToolRegistry.register(new com.dwinovo.numen.api.agent.tool.CourseReviewTool());
+        ToolRegistry.register(new com.dwinovo.numen.api.course.ResearchTool());
         Constants.LOG.info("[numen] registered {} tool(s)", ToolRegistry.size());
     }
 

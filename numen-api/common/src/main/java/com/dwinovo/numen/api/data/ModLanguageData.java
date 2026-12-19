@@ -1542,6 +1542,31 @@ public final class ModLanguageData {
         adder.add("numen.skin.error.gone", "She is no longer here");
         adder.add("numen.skin.error.unknown", "Unexpected error (%s): %s");
         adder.add("numen.skin.error.detail", "%s: %s");
+        // P3 课程 / 自主模式 UI
+        adder.add("numen.settings.nav.course", "Course");
+        adder.add("numen.course.status", "Mode: %s · Theme: %s · Milestone: %s");
+        adder.add("numen.course.locked", "Exit autonomous mode to edit themes.");
+        adder.add("numen.course.themes", "Themes");
+        adder.add("numen.course.add", "Add theme");
+        adder.add("numen.course.save", "Save");
+        adder.add("numen.course.delete", "Delete");
+        adder.add("numen.course.use", "Use");
+        adder.add("numen.course.name", "Name");
+        adder.add("numen.course.description", "Description");
+        adder.add("numen.course.name_hint", "Theme name");
+        adder.add("numen.course.desc_hint", "What this theme is about");
+        adder.add("numen.course.builtin", "built-in");
+        adder.add("numen.course.custom", "custom");
+        adder.add("numen.course.guidance", "Pending guidance");
+        adder.add("numen.course.guidance_none", "No pending guidance");
+        adder.add("numen.course.cancel", "Cancel");
+        adder.add("numen.settings.nav.search", "Web search");
+        adder.add("numen.search.about", "Search provider for autonomous research. The key is stored only on this client and is never sent to the server.");
+        adder.add("numen.search.provider", "Provider");
+        adder.add("numen.search.max", "Max searches");
+        adder.add("numen.search.key", "API key");
+        adder.add("numen.search.test", "Test");
+        adder.add("numen.search.not_configured", "not configured");
     }
 
     private static void addZh(Adder adder) {
@@ -2373,5 +2398,29 @@ public final class ModLanguageData {
         adder.add("numen.skin.error.gone", "她已经不在了");
         adder.add("numen.skin.error.unknown", "意外错误(%s):%s");
         adder.add("numen.skin.error.detail", "%s:%s");
+        adder.add("numen.settings.nav.course", "课程");
+        adder.add("numen.course.status", "模式：%s · 主题：%s · 里程碑：%s");
+        adder.add("numen.course.locked", "退出自主模式后才能编辑主题。");
+        adder.add("numen.course.themes", "主题");
+        adder.add("numen.course.add", "新增主题");
+        adder.add("numen.course.save", "保存");
+        adder.add("numen.course.delete", "删除");
+        adder.add("numen.course.use", "使用");
+        adder.add("numen.course.name", "名称");
+        adder.add("numen.course.description", "简介");
+        adder.add("numen.course.name_hint", "主题名称");
+        adder.add("numen.course.desc_hint", "这个主题要做什么");
+        adder.add("numen.course.builtin", "内置");
+        adder.add("numen.course.custom", "自定义");
+        adder.add("numen.course.guidance", "待投递指导");
+        adder.add("numen.course.guidance_none", "没有待投递指导");
+        adder.add("numen.course.cancel", "取消");
+        adder.add("numen.settings.nav.search", "联网搜索");
+        adder.add("numen.search.about", "自主模式研究使用的搜索 provider。密钥只存在本机客户端，不会发送给服务端。");
+        adder.add("numen.search.provider", "服务商");
+        adder.add("numen.search.max", "最多搜索次数");
+        adder.add("numen.search.key", "API 密钥");
+        adder.add("numen.search.test", "测试");
+        adder.add("numen.search.not_configured", "未配置");
     }
 }

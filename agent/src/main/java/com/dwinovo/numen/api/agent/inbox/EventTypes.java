@@ -64,6 +64,12 @@ public final class EventTypes {
      * 同样不进聊天流、主人按停止时作废。
      */
     public static final String GOAL_DIRECTIVE = "goal_directive";
+    /**
+     * 课程协调器的专用空闲唤醒：下一课就绪、同单元续跑或开放主题继续出题。它只是通知，模型收到后
+     * 必须重新读取服务端权威的 {@code <course>} 与当前状态再决定动作；不是主人说的话，换题/重置时按
+     * {@code clearedByInterrupt} 清掉。
+     */
+    public static final String COURSE = "course";
 
     // ---- 世界上发生的事,一种一行 ----
 
@@ -362,6 +368,7 @@ public final class EventTypes {
         register(new Type(GOAL, s -> s, s -> null, true, true, Delivery.FOLLOW_UP, true, true));
         // 设定目标时的指示:跟主人打的那一行同批交出去,不是主人说的话
         register(new Type(GOAL_DIRECTIVE, s -> s, s -> null, true, false, Delivery.STEER, true, true));
+        register(new Type(COURSE, s -> s, s -> null, true, false, Delivery.STEER, true));
         // 世界的事:恒急的几种是"她不知道,正在做的事就是错的",与她当时在干什么无关;
         // 其余由发的那一方按事情本身定(任务按 status、主人挨打按血线)。
         register(event(TASK_FINISHED, false));

@@ -252,4 +252,39 @@ class SerialCallsTest {
         assertEquals(20_000, results.size());
         assertEquals(1, settles);
     }
+
+    @Test
+    void aTrustedRunEndingFailureDropsTheRestOfTheBatchWithoutRunningIt() {
+        List<String> finished = new ArrayList<>();
+        int[] settleCount = {0};
+        ToolPort.Sink ending = new ToolPort.Sink() {
+            @Override
+            public void started(LlmToolCall call) {
+            }
+
+            @Override
+            public void finished(LlmToolCall call, String resultJson) {
+                finished.add(call.id() + "=" + com.dwinovo.numen.api.agent.llm.ToolOutcome.runEnd(resultJson));
+            }
+
+            @Override
+            public boolean stopsBatch(LlmToolCall call, String resultJson) {
+                return "a".equals(call.id())
+                        && ToolOutcome.RESEARCH_FAILED.equals(com.dwinovo.numen.api.agent.llm.ToolOutcome.runEnd(resultJson));
+            }
+
+            @Override
+            public void settled() {
+                settleCount[0]++;
+            }
+        };
+        calls.run(List.of(tool("a"), tool("b"), tool("c")), ending);
+        assertEquals(List.of("a"), dispatched);
+        answer("a", ToolOutcome.researchFailed("no provider"));
+        assertEquals(List.of("a"), dispatched, "later calls in the same batch never run");
+        assertTrue(finished.stream().anyMatch(s -> s.startsWith("a=RESEARCH_FAILED")));
+        assertTrue(finished.stream().anyMatch(s -> s.startsWith("b=")), "b gets a not-run failure result");
+        assertTrue(finished.stream().anyMatch(s -> s.startsWith("c=")));
+        assertEquals(1, settleCount[0]);
+    }
 }

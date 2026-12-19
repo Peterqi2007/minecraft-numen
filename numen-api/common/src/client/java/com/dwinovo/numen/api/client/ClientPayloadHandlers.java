@@ -49,6 +49,25 @@ public final class ClientPayloadHandlers {
         ClientPayloadSink.tokenOrder = ClientTokens::carryOut;
         ClientPayloadSink.seat = com.dwinovo.numen.api.client.seat.ClientSeats::received;
         ClientPayloadSink.backpack = com.dwinovo.numen.api.client.screen.BackpackScreen::open;
+        ClientPayloadSink.courseState = p -> {
+            com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
+            if (brain != null) {
+                brain.onCourseState(p);
+            }
+        };
+        ClientPayloadSink.courseReviewResult = p -> {
+            com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
+            if (brain != null) {
+                brain.onCourseReviewResult(p);
+            }
+        };
+        ClientPayloadSink.autonomousCommand = p -> {
+            com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
+            if (brain != null) {
+                brain.onAutonomousCommand(p);
+            }
+        };
+        ClientPayloadSink.courseAdminResult = com.dwinovo.numen.api.client.agent.ClientCourse::received;
         com.dwinovo.numen.api.client.agent.ClientCompanions.install();
         // 看图要渲染器,只有客户端有:Look 在这里登记,专用服务器、单测与评测里没有它
         com.dwinovo.numen.api.agent.tool.ToolRegistry.register(

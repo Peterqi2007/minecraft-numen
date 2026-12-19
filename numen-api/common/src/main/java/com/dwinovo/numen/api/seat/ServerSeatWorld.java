@@ -83,6 +83,10 @@ final class ServerSeatWorld implements SeatWorld {
         if (entry != null) {
             Companions.reconcile(running(), entry.owner());
         }
+        com.dwinovo.numen.api.course.CourseServer courses = com.dwinovo.numen.api.course.CourseServer.find(running());
+        if (courses != null) {
+            courses.onClientPresenceChanged(companion, ServerSeats.occupied(companion));
+        }
     }
 
     @Override

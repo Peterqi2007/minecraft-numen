@@ -52,4 +52,14 @@ public interface ToolAnchor {
 
     /** 主人此刻是经聊天渠道在对她说话(不在游戏面板前)。 */
     boolean channelVisit();
+
+    /** 主人客户端上的课程协调器({@code CourseReview} 工具用);没有课程或不是主人客户端时返回 null。 */
+    default com.dwinovo.numen.api.course.CoursePort course() {
+        return null;
+    }
+
+    /** 主人客户端上的联网研究端口({@code Research} 工具用);没有时返回 null。 */
+    default com.dwinovo.numen.api.course.ResearchPort research() {
+        return null;
+    }
 }

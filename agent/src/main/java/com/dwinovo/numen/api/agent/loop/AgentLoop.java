@@ -78,6 +78,8 @@ public final class AgentLoop {
     private boolean pumpAgain;
     /** 外接大脑交来、正借用工具口的那一个调用的回报口({@link #runAside});没有是 {@code null}。 */
     private Consumer<String> aside;
+    /** 自主模式 owner guidance 的旁路端口;没有人接线就是 None。 */
+    private GuidancePort guidance = GuidancePort.NONE;
 
     /**
      * @param name       日志里认这只同伴用的名字
@@ -105,6 +107,11 @@ public final class AgentLoop {
      */
     public void subscribe(Consumer<? super LoopEvent> listener) {
         listeners.add(new Subscriber(listener));
+    }
+
+    /** 接上 owner guidance 旁路端口（自主模式协调器用）。 */
+    public void guidance(GuidancePort port) {
+        this.guidance = port == null ? GuidancePort.NONE : port;
     }
 
     // ---- 输入 ----
@@ -158,6 +165,32 @@ public final class AgentLoop {
         }
         announceHold();
         pump();
+    }
+
+    /**
+     * 课程协调器的专用空闲唤醒入口：把一条本地课程通知直接放进收件箱并推进（不经过服务端队列往返）。
+     * 它和其它输入一样受熟度、停牌与 run 占用约束，只在真正可运行时才开起一次 run。
+     */
+    public void wakeForCourse(EventQueue.Entry entry) {
+        if (entry == null || entry.text() == null || entry.text().isBlank()) {
+            return;
+        }
+        long now = host.now();
+        inbox.accept(entry.ts() > 0 ? entry : new EventQueue.Entry(entry.type(), entry.text(), now,
+                entry.urgent(), entry.result(), entry.seq(), entry.speaker()));
+        pump();
+    }
+
+    /**
+     * 主人显式恢复课程/自主模式：解开 OWNER_STOP / BLOCKED / FAILED 停牌并推进（不合成主人输入）。
+     * 只由服务端 /numen autonomous resume 的客户端握手调用。
+     */
+    public void resumeFromOwnerCommand() {
+        if (stopped == Hold.OWNER_STOP || stopped == Hold.FAILED || stopped == Hold.BLOCKED) {
+            release(Hold.Release.OWNER_SPOKE);
+            announceHold();
+            pump();
+        }
     }
 
     /** 游戏里此刻的时刻,创建条目的一方({@code GoalSteward})据它盖日期与钟点。 */
@@ -355,6 +388,16 @@ public final class AgentLoop {
             return;
         }
         inject(inbox.takeForCall(answerDue));
+        // guidance 只在已经开始的 run 的模型边界取一次；不唤唤醒空闲、不经过收件箱、不解停牌。
+        // 真正随请求发出之后才算送达（见下方 model.call 之后）。
+        String guided = null;
+        if (!run.control && !guidance.blocked()) {
+            String text = guidance.take();
+            if (text != null && !text.isBlank()) {
+                guided = text;
+                transcript.addUser(text);
+            }
+        }
         run.phase = Phase.MODEL;
         ModelRequest request = model.turnRequest(run.id, ++run.turnNo);
         transcript.incrementTurn();
@@ -374,6 +417,9 @@ public final class AgentLoop {
                     }
                 },
                 outcome -> onModel(id, request, outcome));
+        if (guided != null) {
+            guidance.delivered(guided);
+        }
     }
 
     /**
@@ -483,12 +529,26 @@ public final class AgentLoop {
                 }
                 transcript.addToolResult(call.id(), resultJson);
                 emit(new LoopEvent.ToolFinished(id, call, resultJson));
+                String runEnd = com.dwinovo.numen.api.agent.llm.ToolOutcome.runEnd(resultJson);
+                if (runEnd != null && tools.trustsRuntimeFailure(call, resultJson)
+                        && com.dwinovo.numen.api.agent.llm.ToolOutcome.RESEARCH_FAILED.equals(runEnd)) {
+                    run.researchFailure = com.dwinovo.numen.api.agent.llm.ToolOutcome.modelText(resultJson);
+                }
+            }
+
+            @Override
+            public boolean stopsBatch(LlmToolCall call, String resultJson) {
+                return current(id) && run.researchFailure != null;
             }
 
             @Override
             public void settled() {
                 if (current(id)) {
-                    turn(true);   // 工具结果等着回应
+                    if (run.researchFailure != null) {
+                        end(new RunEnd.ResearchFailed(run.researchFailure));
+                    } else {
+                        turn(true);   // 工具结果等着回应
+                    }
                 }
             }
 

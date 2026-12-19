@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 长期目标的记账、提示词与判定解析。
  *
- * <p>这层最要紧的一条是 {@link GoalPrompts#readVerdict} 的<b>失败方向</b>:读不懂只能
- * 往"没达成"倒。反过来的话,评估器抽一次风就把没做完的活儿当成做完了。
+ * <p>这层最要紧的一条是 {@link GoalPrompts#readVerdict} 的<b>严格解析</b>:读不懂只能记
+ * {@link GoalPrompts.VerdictKind#UNDECIDABLE},既不算达成也不算未达成。
  */
 class GoalStateTest {
 
@@ -94,10 +94,12 @@ class GoalStateTest {
     void readsBothVerdicts() {
         var met = GoalPrompts.readVerdict("MET: 背包里有 64 个铁锭");
         assertTrue(met.met());
+        assertEquals(GoalPrompts.VerdictKind.MET, met.kind());
         assertEquals("背包里有 64 个铁锭", met.reason());
 
         var no = GoalPrompts.readVerdict("NOT_MET: 只挖到 30 个");
         assertFalse(no.met());
+        assertEquals(GoalPrompts.VerdictKind.NOT_MET, no.kind());
         assertEquals("只挖到 30 个", no.reason());
     }
 
@@ -108,20 +110,23 @@ class GoalStateTest {
     }
 
     @Test
-    void toleratesCasingAndPunctuationAndSurroundingChatter() {
-        assertTrue(GoalPrompts.readVerdict("met：有了").met(), "中文冒号也认");
-        assertTrue(GoalPrompts.readVerdict("Met 有了").met(), "没冒号也认");
-        var v = GoalPrompts.readVerdict("Let me check.\nNOT_MET: 差 4 个\n");
-        assertFalse(v.met());
-        assertEquals("差 4 个", v.reason());
+    void rejectsAnythingButTheExactMarkers() {
+        assertTrue(GoalPrompts.readVerdict("met：有了").undecidable(), "大小写与中文冒号都不算准确标记");
+        assertTrue(GoalPrompts.readVerdict("Met 有了").undecidable(), "没冒号不算标记");
+        assertTrue(GoalPrompts.readVerdict("METADATA: 有了").undecidable(), "前缀相同不算 MET");
+        assertTrue(GoalPrompts.readVerdict("Let me check.\nNOT_MET: 差 4 个\n").undecidable(), "夹带自然语言不算");
+        assertTrue(GoalPrompts.readVerdict("NOT_MET: 差 4 个\nMET: 其实有了").undecidable(), "多行判词不算");
+        assertTrue(GoalPrompts.readVerdict("我觉得差不多了吧").undecidable());
+        assertTrue(GoalPrompts.readVerdict("").undecidable());
+        assertTrue(GoalPrompts.readVerdict(null).undecidable());
     }
 
     @Test
-    void garbledRepliesFallToNotMet() {
-        // 方向是有意的:多跑一轮只是费点 token,提前收工是把没做完的当成做完了
-        assertFalse(GoalPrompts.readVerdict("我觉得差不多了吧").met());
-        assertFalse(GoalPrompts.readVerdict("").met());
-        assertFalse(GoalPrompts.readVerdict(null).met());
+    void undecidableIsNeitherMetNorNotMet() {
+        var v = GoalPrompts.readVerdict("我觉得差不多了吧");
+        assertFalse(v.met());
+        assertFalse(v.notMet());
+        assertTrue(v.undecidable());
     }
 
     @Test
@@ -184,7 +189,7 @@ class GoalStateTest {
     @Test
     void thereIsNoStuckVerdictAndNoTurnCap() {
         assertFalse(GoalPrompts.evaluatorSystem().contains("STUCK"), "条件不合理是主人的事,不兜底");
-        assertFalse(GoalPrompts.readVerdict("STUCK: 那些铁矿她够不着").met());
+        assertTrue(GoalPrompts.readVerdict("STUCK: 那些铁矿她够不着").undecidable());
     }
 
     @Test

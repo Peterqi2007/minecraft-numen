@@ -53,9 +53,9 @@ class MemorySeatTest {
         wire(engine);
         get(client.open(HER));
 
-        client.putMemory(HER, note("farm", "wheat\nbeside the river"));
-        client.putMemory(HER, note("mine", "iron under the hill"));
-        client.forgetMemory(HER, "mine");
+        get(client.putMemory(HER, note("farm", "wheat\nbeside the river")));
+        get(client.putMemory(HER, note("mine", "iron under the hill")));
+        get(client.forgetMemory(HER, "mine"));
 
         Opened again = get(client.open(HER));
         assertEquals(List.of(new NoteBook.Header("farm", "hook of farm", "world", 4)), again.memory(), "the index carries no body");
@@ -68,12 +68,12 @@ class MemorySeatTest {
     void clearingForgetsEverythingAndAllReturnsEveryBodyOtherwise(Engine engine) throws Exception {
         wire(engine);
         get(client.open(HER));
-        client.putMemory(HER, note("b", "second"));
-        client.putMemory(HER, note("a", "first"));
+        get(client.putMemory(HER, note("b", "second")));
+        get(client.putMemory(HER, note("a", "first")));
 
         assertEquals(List.of(note("a", "first"), note("b", "second")), get(client.allMemories(HER)));
 
-        client.clearMemory(HER);
+        get(client.clearMemory(HER));
         assertEquals(List.of(), get(client.allMemories(HER)));
         assertEquals(List.of(), get(client.open(HER)).memory());
     }
@@ -96,7 +96,7 @@ class MemorySeatTest {
     void theMemoriesStayOnTheSameDatabaseFileAcrossARestart(Engine engine) throws Exception {
         wire(engine);
         get(client.open(HER));
-        client.putMemory(HER, note("farm", "wheat"));
+        get(client.putMemory(HER, note("farm", "wheat")));
         get(client.open(HER));   // 排在前面的写之后
         seats.clear();
         world.restart();

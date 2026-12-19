@@ -18,6 +18,7 @@ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -46,6 +47,10 @@ public final class GoalSteward {
 
     /** 当前的长期目标;{@code null} = 没有。 */
     private GoalState goal;
+    /** 目标代数:设定与清除各递增一次;评估结果、旧续跑凭它区分是不是同一个目标。 */
+    private long goalGeneration;
+    /** 结构化结果的订阅者;没有订阅时是空操作。 */
+    private Consumer<GoalVerdict> verdicts = v -> {};
     /** 在飞的评估;{@code null} = 没在判。开了新 run、被切断、换了目标都作废它。 */
     private CancelToken judging;
 
@@ -70,6 +75,16 @@ public final class GoalSteward {
         return goal;
     }
 
+    /** 当前目标的代数（没有目标时是刚清除那一代的编号）。 */
+    public long goalGeneration() {
+        return goalGeneration;
+    }
+
+    /** 订阅结构化判定结果。 */
+    public void onVerdict(Consumer<GoalVerdict> listener) {
+        verdicts = listener == null ? v -> {} : listener;
+    }
+
     /** 读了对话记录,里面还有一个没做完的目标:接着它(不写行,记录里本来就有);没有目标是 {@code null}。 */
     public void restore(GoalState restored) {
         cancelJudging();
@@ -85,6 +100,7 @@ public final class GoalSteward {
     public boolean set(GoalState next) {
         cancelJudging();   // 判的是上一个目标
         goal = next;
+        goalGeneration++;
         status(next.objective(), false, null, true);
         Hold hold = loop.hold();
         if (hold == Hold.DEAD || hold == Hold.EXTERNAL || hold == Hold.AWAY) {
@@ -108,7 +124,11 @@ public final class GoalSteward {
                 name, goal.turnsExecuted(), why == null ? "cleared by the owner" : "ended after evaluation");
         cancelJudging();
         status(goal.objective(), true, null, true);
+        long generation = goalGeneration;
+        emitVerdict(new GoalVerdict(name, generation, goal.objective(), GoalVerdict.Kind.OWNER_CLEARED,
+                why == null ? "cleared by the owner" : why));
         goal = null;
+        goalGeneration++;
     }
 
     /** 目标的一条状态写进对话记录:设定与清除({@code sentinel})、评估员的判定。 */
@@ -139,6 +159,11 @@ public final class GoalSteward {
             // 清空上下文是换了一个新的会话,目标是旧会话里的行,不跟过去
             if (boundary.kind() == LoopEvent.Boundary.CLEAR) {
                 cancelJudging();
+                if (goal != null) {
+                    emitVerdict(new GoalVerdict(name, goalGeneration, goal.objective(),
+                            GoalVerdict.Kind.OWNER_CLEARED, "context cleared"));
+                    goalGeneration++;
+                }
                 goal = null;
             }
         } else if (event instanceof LoopEvent.Halted halted) {
@@ -214,20 +239,35 @@ public final class GoalSteward {
         if (outcome instanceof ModelOutcome.Failed failed) {
             // 判不出来不等于做完了。歇一轮,下次做完再判。
             AiLog.LOG.warn("[numen-entity#{}] goal evaluation failed, not continuing this turn: {}", name, failed.cause().forModel());
+            boolean unavailable = failed.cause().code().startsWith("endpoint.");
+            emitVerdict(new GoalVerdict(name, goalGeneration, goal.objective(),
+                    unavailable ? GoalVerdict.Kind.MODEL_UNAVAILABLE : GoalVerdict.Kind.EVALUATION_ERROR,
+                    failed.cause().forModel()));
             return;
         }
         ModelOutcome.Answered answered = (ModelOutcome.Answered) outcome;
         goal.addTokens(answered.usage().fresh());
         var verdict = GoalPrompts.readVerdict(answered.turn().content());
+        if (verdict.undecidable()) {
+            AiLog.LOG.warn("[numen-entity#{}] goal evaluation was undecidable: {}", name, verdict.reason());
+            goal.setLastReason(verdict.reason());
+            emitVerdict(new GoalVerdict(name, goalGeneration, goal.objective(), GoalVerdict.Kind.UNDECIDABLE,
+                    verdict.reason()));
+            return;
+        }
         goal.setLastReason(verdict.reason());
         AiLog.LOG.info("[numen-entity#{}] goal evaluation, turn {}: {}", name, goal.turnsExecuted(),
                 verdict.met() ? "met" : "not yet");
         status(goal.objective(), verdict.met(), verdict.reason(), false);
+        long generation = goalGeneration;
         if (verdict.met()) {
             AiLog.LOG.info("[numen-entity#{}] goal ended ({} turns, goal met)", name, goal.turnsExecuted());
+            emitVerdict(new GoalVerdict(name, generation, goal.objective(), GoalVerdict.Kind.MET, verdict.reason()));
             goal = null;   // 判定的那一行已经是"做完了",不再写第二条清除
+            goalGeneration++;
             return;
         }
+        emitVerdict(new GoalVerdict(name, generation, goal.objective(), GoalVerdict.Kind.NOT_MET, verdict.reason()));
         goal.countTurn();
         // 评估员的话进对话(元信息的 user 行)并叫醒她接着跑;goal 在类型表里恒为急件、投递方式是接续,发送方不另标。
         loop.produce(List.of(new EventQueue.Entry(EventTypes.GOAL,
@@ -275,5 +315,13 @@ public final class GoalSteward {
 
     private static String truncate(String s, int max) {
         return s.length() <= max ? s : s.substring(0, max) + "...";
+    }
+
+    private void emitVerdict(GoalVerdict verdict) {
+        try {
+            verdicts.accept(verdict);
+        } catch (RuntimeException e) {
+            AiLog.LOG.warn("[numen-entity#{}] a goal verdict subscriber failed on {}", name, verdict.kind(), e);
+        }
     }
 }

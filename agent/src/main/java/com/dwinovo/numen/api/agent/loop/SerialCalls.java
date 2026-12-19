@@ -183,12 +183,19 @@ public final class SerialCalls {
             return;   // 已经被放弃,或者重复、迟到的结果
         }
         inFlight = null;
+        ToolPort.Sink report = sink;
         if (settled.ending() != null) {
             sink.ended(call, settled.ending(), settled.calls());
         }
         sink.finished(call, settled.result());
         for (ScriptCall.Called called : settled.calls()) {
             sink.called(call, called);
+        }
+        if (sink != null && sink.stopsBatch(call, settled.result())) {
+            // 受信任的运行级失败:余下调用一律不派发,各回一条"未执行",然后交由内核按 RunEnd.ResearchFailed 收尾。
+            dropRest("a tool ended the run before this call");
+            advance();
+            return;
         }
         if (settled.stoppedFor() != null) {
             dropRest(settled.stoppedFor());

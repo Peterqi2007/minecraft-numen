@@ -77,12 +77,9 @@ final class SeatConnection {
         peer.onNotification(SeatMethods.RUN_STARTED, this::runStarted);
         peer.onNotification(SeatMethods.RUN_ENDED, this::runEnded);
         peer.onNotification(SeatMethods.QUEUE_CONSUME, this::consume);
-        peer.onNotification(SeatMethods.MEMORY_PUT, params -> memory(params, "put a memory", (seat, p) ->
-                seat.putMemory(this, HerMemory.noteOf(p.getAsJsonObject("memory")))));
-        peer.onNotification(SeatMethods.MEMORY_FORGET, params -> memory(params, "forgot a memory of", (seat, p) ->
-                seat.forgetMemory(this, p.get("name").getAsString())));
-        peer.onNotification(SeatMethods.MEMORY_CLEAR, params -> memory(params, "cleared the memories of", (seat, p) ->
-                seat.clearMemory(this)));
+        peer.onRequest(SeatMethods.MEMORY_PUT, this::putMemoryRequest);
+        peer.onRequest(SeatMethods.MEMORY_FORGET, this::forgetMemoryRequest);
+        peer.onRequest(SeatMethods.MEMORY_CLEAR, this::clearMemoryRequest);
         peer.onRequest(SeatMethods.MEMORY_GET, this::getMemory);
         peer.onRequest(SeatMethods.MEMORY_ALL, this::allMemories);
         peer.onRequest(SeatMethods.MEMORY_HANDOVER, this::handoverMemories);
@@ -283,6 +280,24 @@ final class SeatConnection {
             answer.add("memory", HerMemory.toJson(note));
         }
         return answer;
+    }
+
+    private JsonElement putMemoryRequest(RpcPeer.Incoming in) throws Exception {
+        Seat seat = seat(in);
+        seat.putMemory(this, HerMemory.noteOf(in.params().getAsJsonObject("memory"))).get();
+        return new JsonObject();
+    }
+
+    private JsonElement forgetMemoryRequest(RpcPeer.Incoming in) throws Exception {
+        Seat seat = seat(in);
+        seat.forgetMemory(this, Params.string(in.params(), "name")).get();
+        return new JsonObject();
+    }
+
+    private JsonElement clearMemoryRequest(RpcPeer.Incoming in) throws Exception {
+        Seat seat = seat(in);
+        seat.clearMemory(this).get();
+        return new JsonObject();
     }
 
     private JsonElement allMemories(RpcPeer.Incoming in) throws Exception {

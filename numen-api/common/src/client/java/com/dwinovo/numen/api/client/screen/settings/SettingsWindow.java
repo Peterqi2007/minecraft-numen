@@ -65,6 +65,8 @@ public final class SettingsWindow {
     public static final String SKILLS = "skills";
     public static final String VOICE = "voice";
     public static final String PERMISSION = "permission";
+    public static final String COURSE = "course";
+    public static final String SEARCH = "search";
 
     /** 左边那一列的三组:她们用的、能力、这台电脑。 */
     private static final List<List<Section>> GROUPS = List.of(
@@ -73,10 +75,12 @@ public final class SettingsWindow {
                     new Section(SKILLS, "book", SkillsSection::new),
                     new Section(VOICE, "wave", VoiceSection::new)),
             List.of(new Section(PERMISSION, "shield", PermissionSection::new),
+                    new Section(COURSE, "book", CourseSection::new),
                     new Section("mcp", "plug", McpSection::new),
                     new Section("plugins", "puzzle", PluginsSection::new),
                     new Section("brain", "robot", BrainSection::new)),
             List.of(new Section("stt", "mic", SttSection::new),
+                    new Section(SEARCH, "plug", SearchSection::new),
                     new Section("theme", "half", ThemeSection::new)));
 
     /** 窗口离面板的边:左右、上下。 */

@@ -166,6 +166,7 @@ public final class NumenCommands {
         graft(dispatcher, Commands.literal("settings")
                 .executes(ctx -> clientAction(ctx, ClientUiActionPayload.Action.OPEN_SETTINGS)));
         graft(dispatcher, Commands.literal("debug").executes(NumenCommands::toggleDebugText));
+        graft(dispatcher, autonomousCommand());
         graft(dispatcher, tokenCommand());
         graft(dispatcher, Commands.literal("drive").requires(source -> com.dwinovo.numen.api.platform.Services.permissions().isGameMaster(source))
                 .then(Commands.argument("companion", StringArgumentType.string())
@@ -297,6 +298,33 @@ public final class NumenCommands {
                 .then(Commands.literal("revoke").then(Commands.argument("id", StringArgumentType.word())
                         .executes(ctx -> tokenOrder(ctx,
                                 new TokenOrderPayload.Order.Revoke(StringArgumentType.getString(ctx, "id"))))));
+    }
+
+    /** {@code /numen autonomous [<companion> <status|on|off|pause|resume|stop>]}:服务端权威的自主模式控制。 */
+    private static LiteralArgumentBuilder<CommandSourceStack> autonomousCommand() {
+        LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("autonomous")
+                .executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.status(ctx.getSource()));
+        root.then(Commands.literal("status")
+                .executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.status(ctx.getSource())));
+        CommandNode<CommandSourceStack> companion = Commands.argument("companion", StringArgumentType.string())
+                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                        companionsHere(ctx.getSource()).map(body -> StringArgumentType.escapeIfRequired(
+                                body.getName().getString())), builder))
+                .then(Commands.literal("status").executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.command(
+                        ctx.getSource(), StringArgumentType.getString(ctx, "companion"), "status")))
+                .then(Commands.literal("on").executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.command(
+                        ctx.getSource(), StringArgumentType.getString(ctx, "companion"), "on")))
+                .then(Commands.literal("off").executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.command(
+                        ctx.getSource(), StringArgumentType.getString(ctx, "companion"), "off")))
+                .then(Commands.literal("pause").executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.command(
+                        ctx.getSource(), StringArgumentType.getString(ctx, "companion"), "pause")))
+                .then(Commands.literal("resume").executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.command(
+                        ctx.getSource(), StringArgumentType.getString(ctx, "companion"), "resume")))
+                .then(Commands.literal("stop").executes(ctx -> com.dwinovo.numen.api.autonomy.AutonomousService.command(
+                        ctx.getSource(), StringArgumentType.getString(ctx, "companion"), "stop")))
+                .build();
+        root.then(companion);
+        return root;
     }
 
     /** 管哪几只的那一格:到这里为止是不过期的,后面可以跟天数。 */
