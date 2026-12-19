@@ -1482,13 +1482,25 @@ public final class LoopHost implements ClientContext {
                     reason = "model provider unavailable: " + unavailable.forModel();
                 } else if (!researchPort.available()) {
                     reason = "no search provider is configured with a key on this client";
+                } else if (parts.driving().getAsBoolean()) {
+                    reason = "an external brain is currently driving; hand control back before autonomous mode";
                 } else if (goals.goal() != null) {
                     reason = "a manual long-term goal is active; clear it before autonomous mode";
                 } else if ("on".equals(action) && courseState != null && !"DISABLED".equals(courseState.mode())) {
                     reason = "autonomous mode is already on";
                 }
-                boolean ok = reason == null;
-                if (ok) {
+                if (reason != null) {
+                    NumenNetwork.sendToServer(new AutonomousAckPayload(companion, p.requestId(), action, false, reason));
+                    return;
+                }
+                // on/resume 必须通过搜索 provider 的真实健康检查；检查在后台线程做，结果回到客户端主线程再回 ack。
+                ResearchService.healthCheck(text -> parts.main().execute(() -> {
+                    boolean healthy = text != null && (text.startsWith("ok") || text.startsWith("provider reachable"));
+                    if (!healthy) {
+                        NumenNetwork.sendToServer(new AutonomousAckPayload(companion, p.requestId(), action, false,
+                                "search provider health check failed: " + text));
+                        return;
+                    }
                     autonomous(true);
                     loop.resumeFromOwnerCommand();
                     if ("on".equals(action)) {
@@ -1501,9 +1513,8 @@ public final class LoopHost implements ClientContext {
                     } else {
                         lastWokenCourseKey = "";
                     }
-                }
-                NumenNetwork.sendToServer(new AutonomousAckPayload(companion, p.requestId(), action, ok,
-                        reason == null ? "" : reason));
+                    NumenNetwork.sendToServer(new AutonomousAckPayload(companion, p.requestId(), action, true, ""));
+                }));
             }
             case "pause" -> {
                 cancelGoalPlanning();
@@ -1533,6 +1544,7 @@ public final class LoopHost implements ClientContext {
             case "off" -> {
                 cancelGoalPlanning();
                 autonomous(false);
+                loop.halt(HaltReason.OWNER_STOP);
             }
             default -> {
                 // status 等不需要客户端动作

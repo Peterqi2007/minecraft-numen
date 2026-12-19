@@ -131,7 +131,9 @@ public final class AutonomousService {
                 return 1;
             }
             case ACTION_OFF -> {
+                dropPending(companion);
                 cs.setModeAndCommit(companion, CourseMode.DISABLED);
+                ServerPrograms.ownerGone(companion);
                 sendToOwner(server, entry.owner(), companion, ACTION_OFF);
                 reply(source, entry.name(), "autonomous mode is now off");
                 return 1;
@@ -141,6 +143,7 @@ public final class AutonomousService {
                     source.sendFailure(Component.literal(entry.name() + " is not in autonomous mode."));
                     return 0;
                 }
+                dropPending(companion);
                 cs.setModeAndCommit(companion, CourseMode.PAUSED);
                 sendToOwner(server, entry.owner(), companion, ACTION_PAUSE);
                 reply(source, entry.name(), "autonomous mode is paused");
@@ -151,6 +154,7 @@ public final class AutonomousService {
                     source.sendFailure(Component.literal(entry.name() + " is not in autonomous mode."));
                     return 0;
                 }
+                dropPending(companion);
                 cs.setModeAndCommit(companion, CourseMode.STOPPED);
                 ServerPrograms.ownerGone(companion);
                 sendToOwner(server, entry.owner(), companion, ACTION_STOP);
@@ -216,17 +220,21 @@ public final class AutonomousService {
         switch (action) {
             case ACTION_STATUS -> cs.pushState(p.companion());
             case ACTION_OFF -> {
+                dropPending(p.companion());
                 cs.setModeAndCommit(p.companion(), CourseMode.DISABLED);
+                ServerPrograms.ownerGone(p.companion());
                 sendToOwner(server, entry.owner(), p.companion(), ACTION_OFF);
             }
             case ACTION_PAUSE -> {
                 if (state.mode != CourseMode.DISABLED) {
+                    dropPending(p.companion());
                     cs.setModeAndCommit(p.companion(), CourseMode.PAUSED);
                     sendToOwner(server, entry.owner(), p.companion(), ACTION_PAUSE);
                 }
             }
             case ACTION_STOP -> {
                 if (state.mode != CourseMode.DISABLED) {
+                    dropPending(p.companion());
                     cs.setModeAndCommit(p.companion(), CourseMode.STOPPED);
                     ServerPrograms.ownerGone(p.companion());
                     sendToOwner(server, entry.owner(), p.companion(), ACTION_STOP);
@@ -284,6 +292,15 @@ public final class AutonomousService {
             return;
         }
         CourseState state = cs.state(pending.companion());
+        if (ACTION_ON.equals(pending.action()) && state.mode != CourseMode.DISABLED) {
+            Constants.LOG.info("[numen-autonomous] ignored stale on ack for {} (mode={})", entry.name(), state.mode);
+            return;
+        }
+        if (ACTION_RESUME.equals(pending.action()) && state.mode != CourseMode.PAUSED
+                && state.mode != CourseMode.STOPPED && state.mode != CourseMode.PAUSED_RECOVERY) {
+            Constants.LOG.info("[numen-autonomous] ignored stale resume ack for {} (mode={})", entry.name(), state.mode);
+            return;
+        }
         CourseMode target = switch (pending.action()) {
             case ACTION_ON -> CourseMode.ACTIVE;
             case ACTION_RESUME -> {
@@ -302,5 +319,9 @@ public final class AutonomousService {
         } else {
             player.sendSystemMessage(Component.literal(entry.name() + ": autonomous mode is already " + state.mode));
         }
+    }
+
+    private static void dropPending(UUID companion) {
+        PENDING.entrySet().removeIf(e -> e.getValue().companion().equals(companion));
     }
 }

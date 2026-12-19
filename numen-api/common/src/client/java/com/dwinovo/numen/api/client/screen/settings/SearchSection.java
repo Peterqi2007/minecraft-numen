@@ -54,7 +54,8 @@ final class SearchSection extends SectionPage {
             providerField.setValue(provider);
             cxField.setValue(o.has("cx") ? o.get("cx").getAsString() : "");
             maxField.setValue(o.has("maxSearches") ? o.get("maxSearches").getAsString() : "2");
-            keyField.setValue("");
+            var keyPath = ResearchService.keyFile(provider);
+            keyField.setValue(Files.exists(keyPath) ? Files.readString(keyPath, StandardCharsets.UTF_8).strip() : "");
             status = ResearchService.available() ? "configured" : "key missing";
         } catch (Exception e) {
             status = "could not read search.json: " + e.getMessage();

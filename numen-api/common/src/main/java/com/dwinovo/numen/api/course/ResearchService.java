@@ -99,9 +99,11 @@ public final class ResearchService {
         o.addProperty("cx", cx == null ? "" : cx.strip());
         o.addProperty("maxSearches", Math.max(1, Math.min(4, maxSearches)));
         Files.writeString(configFile(), o.toString(), StandardCharsets.UTF_8);
-        Path keyPath = keyFile(p);
-        Files.createDirectories(keyPath.getParent());
-        Files.writeString(keyPath, key == null ? "" : key.strip(), StandardCharsets.UTF_8);
+        if (key != null && !key.isBlank()) {
+            Path keyPath = keyFile(p);
+            Files.createDirectories(keyPath.getParent());
+            Files.writeString(keyPath, key.strip(), StandardCharsets.UTF_8);
+        }
     }
 
     /** 用一次真实搜索检查 provider 与密钥是否可用；结果文字给主人看。 */
@@ -147,9 +149,13 @@ public final class ResearchService {
     }
 
     private static ResearchPort.Result run(Config config, String topic) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
         List<Hit> hits = new ArrayList<>();
         String query = topic;
         for (int step = 0; step < config.maxSearches(); step++) {
+            if (System.nanoTime() > deadline) {
+                return ResearchPort.Result.runtimeFailure("research time budget exceeded");
+            }
             List<Hit> found;
             try {
                 found = search(config, query);
@@ -171,6 +177,9 @@ public final class ResearchService {
                 .map(h -> truncate(h.title().isBlank() ? h.snippet() : h.title() + ": " + h.snippet(), 140)).toList());
         // 只读白名单内的网页正文，逐跳校验、无凭证、限时限量；网页读取失败只退化为已有搜索片段，不吞掉整次研究。
         for (Hit hit : hits.stream().limit(2).toList()) {
+            if (System.nanoTime() > deadline) {
+                break;
+            }
             if (!notes.isEmpty() && notes.size() >= 4) {
                 break;
             }
