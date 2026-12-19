@@ -302,33 +302,11 @@ public final class CourseServer {
     /** 走同一审核入口；在服务端线程上被调用，结果在服务端线程上回调。 */
     public CompletableFuture<Outcome> review(UUID companion, String advancementId, long revision) {
         CourseState snapshot = state(companion);
-        if (advancementId == null || advancementId.isBlank()) {
-            return CompletableFuture.completedFuture(outcome(ReviewResult.STALE,
-                    "No advancement was bound to this review.", snapshot, false));
-        }
-        if (revision != snapshot.curriculumRevision) {
-            if (snapshot.hasConfirmedReview(advancementId, revision)) {
-                return CompletableFuture.completedFuture(outcome(ReviewResult.ALREADY_CONFIRMED,
-                        "This milestone was already confirmed for that course revision.", snapshot, true));
-            }
-            return CompletableFuture.completedFuture(outcome(ReviewResult.STALE,
-                    "The course has moved on; read the current <course> and try again.", snapshot, false));
-        }
-        if (!advancementId.equals(snapshot.currentMilestoneId)) {
-            return CompletableFuture.completedFuture(outcome(ReviewResult.STALE,
-                    "The reviewed advancement is not the current milestone.", snapshot, false));
-        }
-        if (!advancementExists(advancementId)) {
-            return CompletableFuture.completedFuture(outcome(ReviewResult.ERROR,
-                    "The advancement does not exist in the server registry.", snapshot, false));
-        }
-        if (!advancementDone(companion, advancementId)) {
-            return CompletableFuture.completedFuture(outcome(ReviewResult.NOT_DONE,
-                    "The server reports this advancement is not done yet.", snapshot, false));
-        }
-        if (snapshot.checker != Checker.ADVANCEMENT) {
-            return CompletableFuture.completedFuture(outcome(ReviewResult.STALE,
-                    "This theme is checked by GoalSteward, not by advancement review.", snapshot, false));
+        boolean exists = advancementExists(advancementId);
+        boolean done = exists && advancementDone(companion, advancementId);
+        CourseRules.Decision decision = CourseRules.precheck(snapshot, advancementId, revision, exists, done);
+        if (decision.result() != null) {
+            return CompletableFuture.completedFuture(outcome(decision.result(), decision.message(), snapshot, false));
         }
         CourseState next = copy(snapshot);
         next.lastConfirmedReview = new CourseState.LastConfirmedReview();
