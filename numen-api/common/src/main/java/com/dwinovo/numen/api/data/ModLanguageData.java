@@ -1569,6 +1569,7 @@ public final class ModLanguageData {
         adder.add("numen.settings.nav.search", "Web search");
         adder.add("numen.search.about", "Search provider for autonomous research. The key is stored only on this client and is never sent to the server.");
         adder.add("numen.search.provider", "Provider");
+        adder.add("numen.search.provider_deepseek", "DeepSeek Search");
         adder.add("numen.search.provider_tavily", "Tavily");
         adder.add("numen.search.provider_bocha", "Bocha");
         adder.add("numen.search.provider_google", "Google CSE");
@@ -2435,6 +2436,7 @@ public final class ModLanguageData {
         adder.add("numen.settings.nav.search", "联网搜索");
         adder.add("numen.search.about", "自主模式研究使用的搜索 provider。密钥只存在本机客户端，不会发送给服务端。");
         adder.add("numen.search.provider", "服务商");
+        adder.add("numen.search.provider_deepseek", "DeepSeek Search");
         adder.add("numen.search.provider_tavily", "Tavily");
         adder.add("numen.search.provider_bocha", "博查 Bocha");
         adder.add("numen.search.provider_google", "Google CSE");

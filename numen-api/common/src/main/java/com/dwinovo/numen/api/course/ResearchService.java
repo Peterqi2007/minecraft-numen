@@ -26,7 +26,7 @@ import java.io.InputStream;
 /**
  * 主人客户端上的研究服务：从 {@code config/numen/client/search.json} 读 provider 配置，从
  * {@code config/numen/client/keys/} 读密钥（不进入服务端配置、存档、日志或消息），有界执行
- * “搜索—阅读—再搜索”。只启用已实现并可验证的 provider 适配器（Tavily / Bocha / Google CSE）；
+ * “搜索—阅读—再搜索”。只启用已实现并可验证的 provider 适配器（DeepSeek Search / Tavily / Bocha / Google CSE）；
  * 未配置或 provider 调用失败按研究运行级失败处理。
  */
 public final class ResearchService {
@@ -194,11 +194,34 @@ public final class ResearchService {
 
     private static List<Hit> search(Config config, String query) throws Exception {
         return switch (config.provider()) {
+            case "deepseek" -> deepseek(config, query);
             case "tavily" -> tavily(config, query);
             case "bocha" -> bocha(config, query);
             case "google" -> google(config, query);
             default -> throw new IllegalArgumentException("unsupported search provider '" + config.provider() + "'");
         };
+    }
+
+    private static List<Hit> deepseek(Config config, String query) throws Exception {
+        String q = query.length() > 128 ? query.substring(0, 128) : query;
+        JsonObject body = new JsonObject();
+        body.addProperty("query", q);
+        body.addProperty("count", 5);
+        body.addProperty("need_content", false);
+        JsonObject resp = postJson("https://api.deepseek.com/v1/tools/search", body, "Bearer " + config.key());
+        List<Hit> out = new ArrayList<>();
+        if (resp.has("results") && resp.get("results").isJsonArray()) {
+            for (JsonElement e : resp.getAsJsonArray("results")) {
+                JsonObject o = e.getAsJsonObject();
+                String snippet = str(o, "summary");
+                if (snippet.isBlank()) snippet = str(o, "snippet");
+                if (snippet.isBlank()) snippet = str(o, "content");
+                if (!snippet.isBlank()) {
+                    out.add(new Hit(str(o, "title"), snippet, str(o, "url")));
+                }
+            }
+        }
+        return out;
     }
 
     private static List<Hit> tavily(Config config, String query) throws Exception {

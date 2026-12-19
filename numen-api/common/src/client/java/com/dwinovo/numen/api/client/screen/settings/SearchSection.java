@@ -24,9 +24,10 @@ import java.util.List;
 final class SearchSection extends SectionPage {
 
     private final UiRoot ui = new UiRoot();
-    private static final List<String> PROVIDER_IDS = List.of("tavily", "bocha", "google");
+    private static final List<String> PROVIDER_IDS = List.of("deepseek", "tavily", "bocha", "google");
     private String providerId = PROVIDER_IDS.get(0);
     private final Dropdown providerPick = ui.add(new Dropdown(List.of(
+            I18n.get("numen.search.provider_deepseek"),
             I18n.get("numen.search.provider_tavily"),
             I18n.get("numen.search.provider_bocha"),
             I18n.get("numen.search.provider_google")),
@@ -88,6 +89,7 @@ final class SearchSection extends SectionPage {
 
     @Override protected void drawContent(Frame f, NumenTheme.Colors c, int mouseX, int mouseY) {
         if (!loaded) load();
+        ui.setViewport(viewport());
         int gx = bodyX(), gw = bodyW(), cy = contentTop();
         int right = gx + gw - PageKit.ROW_PAD_X;
         int fieldW = Math.min(170, Math.max(90, gw - 130));
@@ -129,7 +131,7 @@ final class SearchSection extends SectionPage {
                     f.pal().text3()) + 4;
         }
         cy += PageKit.paragraph(f, gx + 1, cy, gw - 2, status, f.pal().text2());
-        ui.renderContent(f.surface(), c, mouseX, mouseY, clock());
+        ui.render(f.surface(), c, mouseX, mouseY, clock());
     }
 
     private static int fieldRow(Frame f, int gx, int cy, int gw, String label, TextField field, int right, int fw) {
