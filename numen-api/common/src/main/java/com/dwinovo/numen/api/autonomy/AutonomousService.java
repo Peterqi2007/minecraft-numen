@@ -168,11 +168,21 @@ public final class AutonomousService {
                     source.sendFailure(Component.literal(entry.name() + " is already in autonomous mode; use resume or off."));
                     return 0;
                 }
+                if (missingTheme(cs, state)) {
+                    source.sendFailure(Component.literal(entry.name() + " has no available course theme ("
+                            + state.themeId + "); select a theme before autonomous mode."));
+                    return 0;
+                }
                 return askClientToEnable(source, cs, companion, entry, ACTION_ON);
             }
             case ACTION_RESUME -> {
                 if (mode != CourseMode.PAUSED && mode != CourseMode.STOPPED && mode != CourseMode.PAUSED_RECOVERY) {
                     source.sendFailure(Component.literal(entry.name() + " has no paused or stopped autonomous course to resume."));
+                    return 0;
+                }
+                if (missingTheme(cs, state)) {
+                    source.sendFailure(Component.literal(entry.name() + " has no available course theme ("
+                            + state.themeId + "); select a theme before autonomous mode."));
                     return 0;
                 }
                 return askClientToEnable(source, cs, companion, entry, ACTION_RESUME);
@@ -182,6 +192,11 @@ public final class AutonomousService {
                 return 0;
             }
         }
+    }
+
+    /** 课程还指着一个已不存在的主题:不能带着它进入/恢复自主。空主题交给后续原有校验。 */
+    private static boolean missingTheme(CourseServer cs, CourseState state) {
+        return state.themeId != null && !state.themeId.isBlank() && cs.themes().find(state.themeId).isEmpty();
     }
 
     private static int askClientToEnable(CommandSourceStack source, CourseServer cs, UUID companion,
