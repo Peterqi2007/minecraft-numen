@@ -58,6 +58,8 @@ public final class GoalSteward {
      * 只给目标续跑条目打来源标记,正文与判定不受影响。
      */
     private String autonomySession;
+    /** 这个目标由自治课程产生（会话 token 可能还没到手或被重启清掉，来源本身要随对话记录保留）。 */
+    private boolean goalAutonomous;
 
     /** 改绑这个目标所属的自治会话(只有自治课程 Goal 才有);手动 Goal 传 null。 */
     public void bindAutonomySession(String session) {
@@ -92,7 +94,7 @@ public final class GoalSteward {
 
     /** 当前目标是否是主人手动设定的：有目标且没有绑定自治会话。 */
     public boolean manualGoal() {
-        return goal != null && autonomySession == null;
+        return goal != null && !goalAutonomous && autonomySession == null;
     }
 
     /** 当前目标的代数（没有目标时是刚清除那一代的编号）。 */
@@ -107,9 +109,15 @@ public final class GoalSteward {
 
     /** 读了对话记录,里面还有一个没做完的目标:接着它(不写行,记录里本来就有);没有目标是 {@code null}。 */
     public void restore(GoalState restored) {
+        restore(restored, false);
+    }
+
+    /** 从对话记录恢复；{@code autonomous} 读自设定那一行的来源标记。 */
+    public void restore(GoalState restored, boolean autonomous) {
         cancelJudging();
         goal = restored;
         autonomySession = null;
+        goalAutonomous = autonomous;
     }
 
     /**
@@ -119,8 +127,20 @@ public final class GoalSteward {
      * @return 这一刻该不该把指示交给她;交出去走主人的话那条路,聊天里要有主人打的那行字
      */
     public boolean set(GoalState next) {
+        return set(next, false);
+    }
+
+    /** 为自治课程设定目标：来源随对话记录保存，重启后仍不算主人手动 Goal。 */
+    public boolean setAutonomous(GoalState next, String session) {
+        boolean started = set(next, true);
+        bindAutonomySession(session);
+        return started;
+    }
+
+    private boolean set(GoalState next, boolean autonomous) {
         cancelJudging();   // 判的是上一个目标
         autonomySession = null;
+        goalAutonomous = autonomous;
         goal = next;
         goalGeneration++;
         status(next.objective(), false, null, true);
@@ -152,6 +172,7 @@ public final class GoalSteward {
         goal = null;
         goalGeneration++;
         autonomySession = null;
+        goalAutonomous = false;
     }
 
     /** 目标的一条状态写进对话记录:设定与清除({@code sentinel})、评估员的判定。 */
@@ -164,6 +185,9 @@ public final class GoalSteward {
         }
         if (sentinel) {
             fields.addProperty("sentinel", true);
+        }
+        if (goalAutonomous) {
+            fields.addProperty("autonomous", true);
         }
         convo.attach(Rows.GOAL_STATUS, fields);
     }

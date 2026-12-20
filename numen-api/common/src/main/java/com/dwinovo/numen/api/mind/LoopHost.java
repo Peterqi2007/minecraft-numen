@@ -588,7 +588,7 @@ public final class LoopHost implements ClientContext {
         writer.adopt(replay);
         convo.replaceAll(replay.context());
         Rows.Goal goal = Rows.goal(record.opening().goal());
-        goals.restore(goal == null ? null : GoalState.restored(goal));
+        goals.restore(goal == null ? null : GoalState.restored(goal), goal != null && goal.autonomous());
         CourseStatePayload attachedCourse = courseState;
         if (goal != null && attachedCourse != null && "ACTIVE".equals(attachedCourse.mode())
                 && "GOAL_STEWARD".equals(attachedCourse.checker())
@@ -1277,8 +1277,7 @@ public final class LoopHost implements ClientContext {
 
     private void beginAutonomousGoal(CourseStatePayload s, String objective) {
         GoalState goal = GoalState.of(objective, System.currentTimeMillis());
-        boolean started = goals.set(goal);
-        goals.bindAutonomySession(autonomySessionNow());
+        boolean started = goals.setAutonomous(goal, autonomySessionNow());
         if (!started) {
             return;
         }

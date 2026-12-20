@@ -206,6 +206,17 @@ class RowsTest {
     }
 
     @Test
+    void aGoalCreatedForAutonomyKeepsThatMarkWhenTheConversationIsReopened() {
+        Rows.Writer writer = new Rows.Writer("1.0");
+        List<JsonObject> rows = write(writer, USER);
+        JsonObject set = goal("自动目标", false, null, true);
+        set.addProperty("autonomous", true);
+        rows.add(writer.attach(Rows.GOAL_STATUS, set));
+
+        assertEquals(true, Rows.goal(open(rows).goal()).autonomous());
+    }
+
+    @Test
     void aHoldOfHerBodyIsAMarkInThePanelsViewAtItsOwnRowAndNotInTheContext() {
         Rows.Writer writer = new Rows.Writer("1.0");
         List<JsonObject> rows = write(writer, USER);

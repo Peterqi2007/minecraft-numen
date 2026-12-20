@@ -364,7 +364,11 @@ public final class Rows {
     public record Opening(List<JsonObject> rows, String last, List<JsonObject> goal) {}
 
     /** 一个还在的目标:条件、设定的时刻、已经判过几轮(设定算第一轮)、评估员最近的理由。 */
-    public record Goal(String condition, long since, int rounds, String reason) {}
+    public record Goal(String condition, long since, int rounds, String reason, boolean autonomous) {
+        public Goal(String condition, long since, int rounds, String reason) {
+            this(condition, since, rounds, reason, false);
+        }
+    }
 
     /** {@link Opening#goal} 读成目标;没有目标是 {@code null}。 */
     public static Goal goal(List<JsonObject> goalRows) {
@@ -374,7 +378,7 @@ public final class Rows {
         JsonObject set = goalRows.get(0).getAsJsonObject("attachment");
         JsonObject last = goalRows.get(goalRows.size() - 1).getAsJsonObject("attachment");
         return new Goal(string(set, "condition"), millis(goalRows.get(0)), goalRows.size(),
-                last.has("reason") ? string(last, "reason") : null);
+                last.has("reason") ? string(last, "reason") : null, bool(set, "autonomous"));
     }
 
     // ---- 打开会话:找这几处行的标签,与按它们找到的行怎么拼 ----

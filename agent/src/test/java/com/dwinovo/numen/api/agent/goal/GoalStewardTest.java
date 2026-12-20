@@ -69,12 +69,19 @@ class GoalStewardTest extends LoopHarness {
         assertTrue(goals.set(goal));
         assertTrue(goals.manualGoal(), "set() creates a manual goal");
 
-        goals.bindAutonomySession("autonomy-session-1");
+        assertTrue(goals.setAutonomous(goal, "autonomy-session-1"));
         assertFalse(goals.manualGoal(), "a goal generated for the autonomous course is not a manual goal");
         assertEquals("autonomy-session-1", goals.autonomySession());
+        assertTrue(attached.get(attached.size() - 1).get("autonomous").getAsBoolean(),
+                "the autonomy source is recorded in the goal row");
 
         goals.clear("replaced by the course");
         assertFalse(goals.manualGoal(), "after clearing there is no goal to block on/resume");
+
+        goals.restore(goal, true);
+        assertFalse(goals.manualGoal(), "after reopen an autonomous goal stays autonomous");
+        goals.restore(goal, false);
+        assertTrue(goals.manualGoal(), "a goal without the mark is manual");
     }
 
     @Test
