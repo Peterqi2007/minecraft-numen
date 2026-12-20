@@ -92,6 +92,10 @@ final class CourseSection extends SectionPage {
         return o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsString() : "";
     }
 
+    private static int num(JsonObject o, String key) {
+        return o.has(key) && o.get(key).isJsonPrimitive() ? o.get(key).getAsInt() : 0;
+    }
+
     @Override protected void drawContent(Frame f, NumenTheme.Colors c, int mouseX, int mouseY) {
         long now = clock();
         if (now - lastAsk > 3_000) {
@@ -118,6 +122,32 @@ final class CourseSection extends SectionPage {
         String status = I18n.get("numen.course.status", mode, themeId.isBlank() ? "(none)" : themeId,
                 milestone.isBlank() ? "(none)" : milestone);
         cy += PageKit.paragraph(f, gx + 1, cy, gw - 2, status, f.pal().text()) + 4;
+        if (!themeId.isBlank() && "ADVANCEMENT".equals(str(data, "checker"))) {
+            String progress = I18n.get("numen.course.progress", num(data, "themeScore"),
+                    num(data, "effectiveThreshold"), num(data, "remainingScore"));
+            cy += PageKit.paragraph(f, gx + 1, cy, gw - 2, progress, f.pal().text2()) + 4;
+            int stagnant = num(data, "stagnantRuns");
+            if (stagnant > 0) {
+                cy += PageKit.paragraph(f, gx + 1, cy, gw - 2,
+                        I18n.get("numen.course.stagnant", stagnant), c.warning()) + 4;
+            }
+            if (data.has("failedMilestones") && data.get("failedMilestones").isJsonArray()
+                    && !data.getAsJsonArray("failedMilestones").isEmpty()) {
+                java.util.List<String> failed = new java.util.ArrayList<>();
+                for (JsonElement e : data.getAsJsonArray("failedMilestones")) {
+                    failed.add(e.getAsString());
+                }
+                cy += PageKit.paragraph(f, gx + 1, cy, gw - 2,
+                        I18n.get("numen.course.failed", String.join(", ", failed)), c.warning()) + 4;
+            }
+            if (data.has("pendingSelection") && data.get("pendingSelection").isJsonObject()) {
+                JsonObject selection = data.getAsJsonObject("pendingSelection");
+                int count = selection.has("candidates") && selection.get("candidates").isJsonArray()
+                        ? selection.getAsJsonArray("candidates").size() : 0;
+                cy += PageKit.paragraph(f, gx + 1, cy, gw - 2,
+                        I18n.get("numen.course.selecting", count), f.pal().text2()) + 4;
+            }
+        }
         if (!editable) {
             cy += PageKit.paragraph(f, gx + 1, cy, gw - 2, I18n.get("numen.course.locked"), c.warning()) + 4;
         }

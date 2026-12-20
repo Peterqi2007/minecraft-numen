@@ -1548,6 +1548,10 @@ public final class ModLanguageData {
         // P3 课程 / 自主模式 UI
         adder.add("numen.settings.nav.course", "Course");
         adder.add("numen.course.status", "Mode: %s · Theme: %s · Milestone: %s");
+        adder.add("numen.course.progress", "Score: %s / %s · Remaining: %s");
+        adder.add("numen.course.stagnant", "Runs without new score: %s");
+        adder.add("numen.course.failed", "Failed milestones: %s");
+        adder.add("numen.course.selecting", "Choosing the next milestone from %s candidates");
         adder.add("numen.course.locked", "Exit autonomous mode to edit themes.");
         adder.add("numen.course.themes", "Themes");
         adder.add("numen.course.add", "Add theme");
@@ -2416,6 +2420,10 @@ public final class ModLanguageData {
         adder.add("numen.skin.error.detail", "%s:%s");
         adder.add("numen.settings.nav.course", "课程");
         adder.add("numen.course.status", "模式：%s · 主题：%s · 里程碑：%s");
+        adder.add("numen.course.progress", "积分：%s / %s · 剩余可得分：%s");
+        adder.add("numen.course.stagnant", "连续无新增积分的 run：%s");
+        adder.add("numen.course.failed", "失败标记：%s");
+        adder.add("numen.course.selecting", "正在从 %s 个候选中选择下一里程碑");
         adder.add("numen.course.locked", "退出自主模式后才能编辑主题。");
         adder.add("numen.course.themes", "主题");
         adder.add("numen.course.add", "新增主题");

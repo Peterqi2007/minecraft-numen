@@ -19,6 +19,17 @@ import com.dwinovo.numen.api.agent.tool.NumenTool;
 import com.dwinovo.numen.api.agent.tool.ScriptTool;
 import com.dwinovo.numen.api.agent.tool.ToolBook;
 import com.dwinovo.numen.api.network.payload.CourseStatePayload;
+import com.dwinovo.numen.api.network.payload.CourseReviewPayload;
+import com.dwinovo.numen.api.network.payload.CourseReviewResultPayload;
+import com.dwinovo.numen.api.agent.tool.CourseReviewTool;
+import com.dwinovo.numen.api.network.payload.CoursePausePayload;
+import com.dwinovo.numen.api.network.payload.CourseRunPayload;
+import com.dwinovo.numen.api.network.payload.CourseRunResultPayload;
+import com.dwinovo.numen.api.network.payload.CourseSelectMilestonePayload;
+import com.dwinovo.numen.api.network.payload.CourseSelectResultPayload;
+import com.dwinovo.numen.api.course.CourseMilestoneSelection;
+import com.dwinovo.numen.api.network.NumenNetwork;
+import com.dwinovo.numen.api.platform.TestNetwork;
 import com.dwinovo.numen.api.mind.Mind;
 import com.dwinovo.numen.api.home.Home;
 import com.dwinovo.numen.api.library.EntryId;
@@ -30,6 +41,7 @@ import com.dwinovo.numen.api.mind.Mount;
 import com.dwinovo.numen.api.store.Io;
 import com.dwinovo.numen.script.ScriptCall;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -59,6 +71,11 @@ class LoopHostTest {
     private static final UUID OWNER = UUID.fromString("00000000-0000-0000-0000-00000000000a");
     private static final UUID HER = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
 
+    @BeforeAll
+    static void registerNetwork() {
+        NumenNetwork.register();
+    }
+
     /** 按事先排好的回复答的"模型":记下每次收到的请求。 */
     private static final class Scripted implements Mind {
         final Deque<ModelOutcome> replies = new ArrayDeque<>();
@@ -85,6 +102,12 @@ class LoopHostTest {
 
         Scripted call(String id, String tool) {
             replies.add(new ModelOutcome.Answered(new AssistantTurn("", List.of(new LlmToolCall(id, tool, "{}")), null), Usage.ZERO));
+            return this;
+        }
+
+        Scripted callWithArgs(String id, String tool, String args) {
+            replies.add(new ModelOutcome.Answered(new AssistantTurn("", List.of(new LlmToolCall(id, tool, args)), null),
+                    Usage.ZERO));
             return this;
         }
 
@@ -171,16 +194,17 @@ class LoopHostTest {
         private final NumenTool script = new ScriptTool();
         private final NumenTool ask = new AskUserQuestionTool();
         private final NumenTool camera = new Camera();
+        private final NumenTool review = new CourseReviewTool();
 
         @Override
         public List<NumenTool> all() {
-            return List.of(script, ask, camera);
+            return List.of(script, ask, camera, review);
         }
 
         @Override
         public NumenTool resolve(String name) {
             return script.name().equals(name) ? script : ask.name().equals(name) ? ask
-                    : camera.name().equals(name) ? camera : null;
+                    : camera.name().equals(name) ? camera : review.name().equals(name) ? review : null;
         }
     };
 
@@ -201,6 +225,7 @@ class LoopHostTest {
 
     @BeforeEach
     void seat() throws Exception {
+        TestNetwork.clear();
         FILM.set(SHOT);
         world = new StubSeatWorld().createdBy(HER, OWNER);
         seats = new Seats(world, THREADS);
@@ -656,5 +681,157 @@ class LoopHostTest {
         host.onCourseState(new CourseStatePayload(HER, "test-world", "DISABLED", "", "ADVANCEMENT", "", 1L,
                 false, "", 0, 0, ""));
         assertNull(goal.unavailable(view), "leaving autonomous mode unlocks the command again");
+    }
+
+    // ---- P3 固定成就课程重构：独立选题调用与 run 生命周期 ----
+
+    private static String selectionRequestJson(String selectionId, long revision) {
+        CourseMilestoneSelection.Request request = new CourseMilestoneSelection.Request(selectionId, "TARGET_DONE",
+                "a:root", "a:root", "Theme A", 1L, revision, 3, 15, 21, 0, List.of(),
+                List.of(new CourseMilestoneSelection.Candidate("a:child_one", "Child One", "first", 1, 1, "descendant"),
+                        new CourseMilestoneSelection.Candidate("a:child_two", "Child Two", "second", 3, 1, "descendant")));
+        return CourseMilestoneSelection.toJson(request);
+    }
+
+    private static CourseStatePayload courseState(String mode, String milestone, long revision, boolean completed,
+                                                  String session, String selectionJson) {
+        return new CourseStatePayload(HER, "test-world", mode, "a:root", "ADVANCEMENT", milestone, revision,
+                completed, "<course/>", 0, 0, session, 1L, 3, 15, 21, List.of(), 0, selectionJson);
+    }
+
+    @Test
+    void aPendingMilestoneSelectionRunsAnIsolatedConsultWithOnlyTheSelectionToolAndFreshState() throws Exception {
+        world.state = "<runtime_state><fresh/></runtime_state>";
+        String selectionJson = selectionRequestJson("sel-1", 5L);
+        model.callWithArgs("pick-1", CourseMilestoneSelection.TOOL_NAME, "{\"advancementId\":\"a:child_one\"}");
+
+        host.onCourseState(courseState("ACTIVE", "", 5L, false, "session-1", selectionJson));
+        until("the selection consult was sent", () -> model.asked.size() == 1);
+
+        ModelRequest request = model.asked.get(0);
+        assertEquals(List.of(CourseMilestoneSelection.TOOL_NAME),
+                request.tools().stream().map(t -> t.name()).toList(),
+                "only the course selection tool is offered");
+        assertTrue(request.systemPrompt().contains("# Persona"), "the same system prompt assembly is reused");
+        String last = String.valueOf(request.messages().get(request.messages().size() - 1));
+        assertTrue(last.contains("<runtime_state><fresh/></runtime_state>"), last);
+        assertTrue(last.contains("<course_selection_task>") && last.contains("<course_selection>"), last);
+        assertTrue(last.contains("a:child_one") && last.contains("a:child_two"), last);
+        assertNull(host.status().phase(), "the selection call is not a main run");
+        assertTrue(host.inbox().entries().isEmpty(), "no main course wake while a selection is pending");
+
+        until("the selection was submitted", () -> !TestNetwork.sent(CourseSelectMilestonePayload.class).isEmpty());
+        CourseSelectMilestonePayload sent = TestNetwork.sent(CourseSelectMilestonePayload.class).get(0);
+        assertEquals("sel-1", sent.selectionId());
+        assertEquals("a:child_one", sent.advancementId());
+        assertEquals(5L, sent.curriculumRevision());
+        assertTrue(TestNetwork.sent(CourseRunPayload.class).isEmpty(), "selection consult is not a run");
+        assertTrue(TestNetwork.sent(CoursePausePayload.class).isEmpty());
+    }
+
+    @Test
+    void aSelectionThatFailsTwiceWithNoToolCallPausesAndNeverPicksRandomly() throws Exception {
+        world.state = "<runtime_state><fresh/></runtime_state>";
+        model.say("I choose Child One.").say("Child Two, written in plain text.");
+
+        host.onCourseState(courseState("ACTIVE", "", 5L, false, "session-1", selectionRequestJson("sel-2", 5L)));
+        until("the selection was attempted twice", () -> model.asked.size() == 2);
+        until("the course pause was requested", () -> !TestNetwork.sent(CoursePausePayload.class).isEmpty());
+
+        assertTrue(TestNetwork.sent(CourseSelectMilestonePayload.class).isEmpty(),
+                "free text is never parsed as a selection");
+        CoursePausePayload pause = TestNetwork.sent(CoursePausePayload.class).get(0);
+        assertTrue(pause.reason().contains("milestone selection failed"), pause.reason());
+        assertEquals(2, model.asked.size());
+    }
+
+    @Test
+    void aRejectedChoiceIsRetriedOnceWithTheSameSelectionAndThenPauses() throws Exception {
+        world.state = "<runtime_state><fresh/></runtime_state>";
+        model.callWithArgs("pick-1", CourseMilestoneSelection.TOOL_NAME, "{\"advancementId\":\"a:child_one\"}")
+                .callWithArgs("pick-2", CourseMilestoneSelection.TOOL_NAME, "{\"advancementId\":\"a:child_two\"}");
+
+        host.onCourseState(courseState("ACTIVE", "", 5L, false, "session-1", selectionRequestJson("sel-3", 5L)));
+        until("the first choice was submitted", () -> TestNetwork.sent(CourseSelectMilestonePayload.class).size() == 1);
+        CourseSelectMilestonePayload first = TestNetwork.sent(CourseSelectMilestonePayload.class).get(0);
+        host.onCourseSelectResult(new CourseSelectResultPayload(HER, first.requestId(), "sel-3", "INVALID",
+                "The chosen milestone is no longer qualified.", "", 5L, false, ""));
+
+        until("the second choice was submitted", () -> TestNetwork.sent(CourseSelectMilestonePayload.class).size() == 2);
+        CourseSelectMilestonePayload second = TestNetwork.sent(CourseSelectMilestonePayload.class).get(1);
+        assertEquals("sel-3", second.selectionId(), "the retry reuses the same frozen selection");
+        assertEquals("a:child_two", second.advancementId());
+        host.onCourseSelectResult(new CourseSelectResultPayload(HER, second.requestId(), "sel-3", "INVALID",
+                "The chosen milestone is no longer qualified.", "", 5L, false, ""));
+
+        until("the second rejection paused the course", () -> !TestNetwork.sent(CoursePausePayload.class).isEmpty());
+        assertTrue(TestNetwork.sent(CoursePausePayload.class).get(0).reason().contains("milestone selection failed"));
+        assertEquals(2, model.asked.size());
+    }
+
+    @Test
+    void aCourseRunReportsItsStartAndDoneAndContinuesOnlyWhenTheServerSaysSo() throws Exception {
+        model.say("first run finished").say("second run finished");
+        CourseStatePayload active = courseState("ACTIVE", "a:node", 2L, false, "session-1", "");
+
+        host.onCourseState(active);
+        host.researchUnlocked("fresh brief");
+        host.onCourseState(active);
+        until("the first course run was requested", () -> model.asked.size() == 1);
+        until("the run start and done were reported",
+                () -> TestNetwork.sent(CourseRunPayload.class).stream().filter(p -> "DONE".equals(p.kind())).count() == 1);
+
+        List<CourseRunPayload> runs = TestNetwork.sent(CourseRunPayload.class);
+        assertEquals(List.of("STARTED", "DONE"), runs.stream().map(CourseRunPayload::kind).toList());
+        CourseRunPayload done = runs.get(1);
+        assertFalse(done.requestId() == 0L, "the done report carries a request id");
+        assertEquals(1L, done.themeVisitId());
+
+        for (int i = 0; i < 5; i++) {
+            host.tick();
+            Thread.sleep(5);
+        }
+        assertEquals(1, model.asked.size(), "the client waits for the server's run-end decision");
+
+        host.onCourseRunResult(new CourseRunResultPayload(HER, done.requestId(), "CONTINUE", "Continue the current unit."));
+        until("the server's CONTINUE woke the same unit again", () -> model.asked.size() == 2);
+        until("the second run was reported",
+                () -> TestNetwork.sent(CourseRunPayload.class).stream().filter(p -> "STARTED".equals(p.kind())).count() == 2);
+        assertTrue(TestNetwork.sent(CoursePausePayload.class).isEmpty(), "no pause on a normal continuation");
+    }
+
+    @Test
+    void aConfirmedReviewClosesTheRunOffersNoToolsAndWaitsForRunDoneBeforeTheNextSelection() throws Exception {
+        model.call("review-1", CourseReviewTool.NAME).say("The milestone is complete.")
+                .callWithArgs("pick-1", CourseMilestoneSelection.TOOL_NAME, "{\"advancementId\":\"a:child_one\"}");
+        CourseStatePayload active = courseState("ACTIVE", "a:node", 2L, false, "session-1", "");
+
+        host.onCourseState(active);
+        host.researchUnlocked("fresh brief");
+        host.onCourseState(active);
+        until("the review was submitted", () -> !TestNetwork.sent(CourseReviewPayload.class).isEmpty());
+        CourseReviewPayload review = TestNetwork.sent(CourseReviewPayload.class).get(0);
+        host.onCourseReviewResult(new CourseReviewResultPayload(HER, review.requestId(), "CONFIRMED",
+                "Milestone confirmed. Closing.", "a:node", 3L, true,
+                "<course><advancement>a:node</advancement><completed>true</completed></course>"));
+
+        until("the closing turn was requested", () -> model.asked.size() == 2);
+        assertTrue(model.asked.get(1).tools().isEmpty(), "the closing turn offers no tools");
+        until("the run done was reported",
+                () -> TestNetwork.sent(CourseRunPayload.class).stream().anyMatch(p -> "DONE".equals(p.kind())));
+        for (int i = 0; i < 5; i++) {
+            host.tick();
+            Thread.sleep(5);
+        }
+        assertEquals(2, model.asked.size(), "no new run before the server applies the pending transition");
+
+        // 服务端应用待转换并推送新的待选题状态；客户端才发起独立选题调用。
+        host.onCourseState(courseState("ACTIVE", "", 4L, false, "session-1", selectionRequestJson("sel-9", 4L)));
+        until("the isolated selection started", () -> model.asked.size() == 3);
+        assertEquals(List.of(CourseMilestoneSelection.TOOL_NAME),
+                model.asked.get(2).tools().stream().map(t -> t.name()).toList());
+        until("the selection was submitted", () -> !TestNetwork.sent(CourseSelectMilestonePayload.class).isEmpty());
+        assertEquals("sel-9", TestNetwork.sent(CourseSelectMilestonePayload.class).get(0).selectionId());
+        assertTrue(TestNetwork.sent(CoursePausePayload.class).isEmpty());
     }
 }

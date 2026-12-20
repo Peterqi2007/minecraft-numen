@@ -29,10 +29,12 @@ public final class CourseReviewTool implements NumenTool {
                 + "- Call it only when the <course> advancement has <completed>true</completed> or you have just "
                 + "observed the advancement being awarded.\n"
                 + "- It takes no arguments. The host binds the current advancement and course revision when you call it.\n"
-                + "- Possible replies: CONFIRMED or ALREADY_CONFIRMED — the course advances; now reply to your owner "
-                + "with one short plain-text message and call NO tools in this run. NOT_DONE — the milestone is not "
-                + "finished yet; keep working. ERROR — saving the confirmation failed; stop and explain. STALE — the "
-                + "course changed; read the new <course> in your next turn.\n"
+                + "- The server first settles this theme's score, then checks the target with isDone(). Possible replies: "
+                + "CONFIRMED or ALREADY_CONFIRMED — the milestone is confirmed and this run enters its closing state; "
+                + "reply to your owner with one short plain-text message and call NO tools in this run. The next "
+                + "milestone or theme is chosen only after this run ends. NOT_DONE — the server reports the milestone "
+                + "is not finished yet; keep working. ERROR — saving the confirmation failed; stop and explain. STALE — "
+                + "the course changed; read the new <course> in your next turn.\n"
                 + "- Call it alone, never in the same tool batch as Lua, TodoWrite or any other tool.";
     }
 

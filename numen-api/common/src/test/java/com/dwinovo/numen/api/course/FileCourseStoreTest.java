@@ -65,6 +65,57 @@ class FileCourseStoreTest {
         FileCourseStore store = new FileCourseStore(temp);
         store.save(CourseState.fresh("w", companion)).join();
         String text = Files.readString(store.fileOf(companion));
-        assertTrue(text.contains("\"schemaVersion\": 1"), text);
+        assertTrue(text.contains("\"schemaVersion\": 2"), text);
+    }
+
+    @Test
+    void aVersionOneCourseFileIsDiscardedNotMigrated() throws Exception {
+        UUID companion = UUID.randomUUID();
+        FileCourseStore store = new FileCourseStore(temp);
+        Path file = store.fileOf(companion);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{\"schemaVersion\":1,\"worldKey\":\"w\",\"companionUuid\":\"" + companion
+                + "\",\"mode\":\"ACTIVE\",\"themeId\":\"minecraft:story/root\",\"currentMilestoneId\":\"x\"}",
+                StandardCharsets.UTF_8);
+        assertTrue(store.load("w", companion).join().isEmpty(), "old progress is not loaded");
+        assertFalse(Files.exists(file), "the old file is deleted instead of being migrated");
+        // 之后保存的是全新的空课程（DISABLED、无主题、无审核状态）
+        store.save(CourseState.fresh("w", companion)).join();
+        CourseState fresh = store.load("w", companion).join().orElseThrow();
+        assertEquals(CourseMode.DISABLED, fresh.mode);
+        assertEquals("", fresh.themeId);
+        assertEquals("", fresh.currentMilestoneId);
+        assertNull(fresh.lastConfirmedReview);
+        assertEquals(0, fresh.themeScore);
+        assertEquals(0, fresh.themeVisitId);
+        assertTrue(fresh.failedMilestones.isEmpty());
+    }
+
+    @Test
+    void aMissingSchemaVersionIsTreatedAsOldAndDiscarded() throws Exception {
+        UUID companion = UUID.randomUUID();
+        FileCourseStore store = new FileCourseStore(temp);
+        Path file = store.fileOf(companion);
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{\"worldKey\":\"w\",\"companionUuid\":\"" + companion + "\"}",
+                StandardCharsets.UTF_8);
+        assertTrue(store.load("w", companion).join().isEmpty());
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void aFutureSchemaVersionIsRefusedAndNeverOverwritten() throws Exception {
+        UUID companion = UUID.randomUUID();
+        FileCourseStore store = new FileCourseStore(temp);
+        Path file = store.fileOf(companion);
+        Files.createDirectories(file.getParent());
+        String future = "{\"schemaVersion\":99,\"worldKey\":\"w\",\"companionUuid\":\"" + companion
+                + "\",\"mode\":\"ACTIVE\",\"themeId\":\"future:theme\"}";
+        Files.writeString(file, future, StandardCharsets.UTF_8);
+        assertTrue(store.load("w", companion).join().isEmpty());
+        assertEquals(future, Files.readString(file, StandardCharsets.UTF_8), "the newer file is left untouched");
+        assertFalse(store.save(CourseState.fresh("w", companion)).join(),
+                "a refused newer course file is never overwritten");
+        assertEquals(future, Files.readString(file, StandardCharsets.UTF_8));
     }
 }

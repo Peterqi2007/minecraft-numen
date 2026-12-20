@@ -266,6 +266,18 @@ public final class NumenNetwork {
         toClient(com.dwinovo.numen.api.network.payload.CourseReviewResultPayload.ID,
                 com.dwinovo.numen.api.network.payload.CourseReviewResultPayload::read,
                 com.dwinovo.numen.api.network.payload.CourseReviewResultPayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.CourseRunPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseRunPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseRunPayload::handle);
+        toClient(com.dwinovo.numen.api.network.payload.CourseRunResultPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseRunResultPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseRunResultPayload::handle);
+        toServer(com.dwinovo.numen.api.network.payload.CourseSelectMilestonePayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseSelectMilestonePayload::read,
+                com.dwinovo.numen.api.network.payload.CourseSelectMilestonePayload::handle);
+        toClient(com.dwinovo.numen.api.network.payload.CourseSelectResultPayload.ID,
+                com.dwinovo.numen.api.network.payload.CourseSelectResultPayload::read,
+                com.dwinovo.numen.api.network.payload.CourseSelectResultPayload::handle);
         toClient(com.dwinovo.numen.api.network.payload.AutonomousCommandPayload.ID,
                 com.dwinovo.numen.api.network.payload.AutonomousCommandPayload::read,
                 com.dwinovo.numen.api.network.payload.AutonomousCommandPayload::handle);

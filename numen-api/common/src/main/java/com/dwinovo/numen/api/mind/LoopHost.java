@@ -48,6 +48,7 @@ import com.dwinovo.numen.api.agent.trace.TraceRecorders;
 import com.dwinovo.numen.api.agent.tool.QuestionDesk;
 import com.dwinovo.numen.api.agent.tool.Asking;
 import com.dwinovo.numen.api.agent.tool.CourseReviewTool;
+import com.dwinovo.numen.api.agent.tool.CourseSelectMilestoneTool;
 import com.dwinovo.numen.api.agent.tool.MemoryTool;
 import com.dwinovo.numen.api.agent.tool.TodoTool;
 import com.dwinovo.numen.api.agent.tool.ToolAnchor;
@@ -79,6 +80,7 @@ import com.dwinovo.numen.api.task.BodyHold;
 import com.dwinovo.numen.api.task.ReflexAccount;
 import com.dwinovo.numen.api.task.Schedule;
 import com.dwinovo.numen.api.course.CoursePort;
+import com.dwinovo.numen.api.course.CourseMilestoneSelection;
 import com.dwinovo.numen.api.course.GuidanceDesk;
 import com.dwinovo.numen.api.course.ReviewResult;
 import com.dwinovo.numen.api.course.ResearchTool;
@@ -91,6 +93,10 @@ import com.dwinovo.numen.api.network.payload.AutonomyBoundaryPayload;
 import com.dwinovo.numen.api.network.payload.CourseReviewPayload;
 import com.dwinovo.numen.api.network.payload.CoursePausePayload;
 import com.dwinovo.numen.api.network.payload.CourseReviewResultPayload;
+import com.dwinovo.numen.api.network.payload.CourseRunPayload;
+import com.dwinovo.numen.api.network.payload.CourseRunResultPayload;
+import com.dwinovo.numen.api.network.payload.CourseSelectMilestonePayload;
+import com.dwinovo.numen.api.network.payload.CourseSelectResultPayload;
 import com.dwinovo.numen.api.network.payload.CourseStatePayload;
 import com.dwinovo.numen.api.network.payload.CourseGoalEventPayload;
 import com.google.gson.JsonObject;
@@ -226,8 +232,6 @@ public final class LoopHost implements ClientContext {
     private volatile String lastWokenCourseKey = "";
     /** 同单元自动续跑的次数(连续无进展保护)。 */
     private int consecutiveContinues;
-    /** 同单元续跑上限(可调整初值)。 */
-    private static final int MAX_CONSECUTIVE_CONTINUES = 5;
     /** 在飞的 CourseReview 请求回调。 */
     private final java.util.Map<Long, java.util.function.Consumer<CoursePort.Outcome>> courseReviews = new ConcurrentHashMap<>();
     private final AtomicLong courseRequestSeq = new AtomicLong();
@@ -244,8 +248,23 @@ public final class LoopHost implements ClientContext {
     private volatile int closingAttempts;
     /** 在飞的 CourseReview 数量(含兜底审核)。 */
     private volatile int pendingCourseReviews;
-    /** 是否有 run 结束兜底审核在飞。 */
-    private volatile boolean fallbackReviewActive;
+    /** 独立选题调用：等待空闲开始、在飞调用与重试计数。 */
+    private volatile CourseMilestoneSelection.Request pendingSelectionRequest;
+    private volatile boolean milestoneSelectionActive;
+    private volatile String milestoneSelectionId = "";
+    private volatile CourseMilestoneSelection.Request milestoneSelectionRequest;
+    private volatile int milestoneSelectionAttempts;
+    private CancelToken milestoneSelectionCancel;
+    private volatile String selectionIdInState = "";
+    private volatile long awaitingSelectResultId;
+    private final AtomicLong courseAuxSeq = new AtomicLong();
+    private final CourseSelectMilestoneTool milestoneSelectionTool = new CourseSelectMilestoneTool();
+    /** 当前主循环 run 是否已向服务端报过 STARTED（只对 ACTIVE 固定成就课程、已选目标时上报）。 */
+    private volatile boolean courseRunReported;
+    /** 等待服务端对 run 结束（DONE）的处理结果。 */
+    private volatile long awaitingRunResultId;
+    /** 发出 DONE 时课程单元的键：结果到达时若不相等，说明服务端已推送了新的目标/主题/待选题状态。 */
+    private volatile String awaitingRunStateKey = "";
     /** 仅文字收尾态里是否见到过一条真正的纯文字回复。 */
     private volatile boolean closingTextReplySeen;
     /** 仅文字收尾态里模型是否尝试过调用工具（即使被门禁拒绝也算失败）。 */
@@ -1017,6 +1036,9 @@ public final class LoopHost implements ClientContext {
             lastWokenCourseKey = "";
             consecutiveContinues = 0;
             closingAttempts = 0;
+            cancelMilestoneSelection();
+            awaitingRunResultId = 0;
+            courseRunReported = false;
         }
     }
 
@@ -1098,6 +1120,175 @@ public final class LoopHost implements ClientContext {
         return s.themeId() + "|" + s.checker() + "|" + s.currentMilestoneId() + "|" + s.curriculumRevision();
     }
 
+    // ---- 独立选题调用（不进入主 AgentLoop） ----
+
+    /** 当前是否有一个待处理/在飞的里程碑选题；待选题期间旧目标不得唤醒主循环。 */
+    private boolean hasPendingMilestoneSelection() {
+        return !selectionIdInState.isBlank() || pendingSelectionRequest != null || milestoneSelectionActive;
+    }
+
+    private void cancelMilestoneSelection() {
+        if (milestoneSelectionCancel != null) {
+            milestoneSelectionCancel.cancel();
+            milestoneSelectionCancel = null;
+        }
+        pendingSelectionRequest = null;
+        milestoneSelectionActive = false;
+        milestoneSelectionId = "";
+        milestoneSelectionRequest = null;
+        milestoneSelectionAttempts = 0;
+        awaitingSelectResultId = 0;
+    }
+
+    /** 状态镜像里的待选题变化：新 selectionId 重新开始，消失则取消在飞调用。 */
+    private void syncMilestoneSelection(CourseStatePayload p) {
+        CourseMilestoneSelection.Request request = CourseMilestoneSelection.fromJson(p.selectionJson());
+        if (!autonomous || !"ACTIVE".equals(p.mode()) || courseClosing || request == null) {
+            selectionIdInState = request == null ? "" : request.selectionId();
+            cancelMilestoneSelection();
+            return;
+        }
+        selectionIdInState = request.selectionId();
+        if (milestoneSelectionActive && request.selectionId().equals(milestoneSelectionId)) {
+            return;
+        }
+        if (pendingSelectionRequest != null && request.selectionId().equals(pendingSelectionRequest.selectionId())
+                && !milestoneSelectionActive) {
+            maybeStartPendingSelection();
+            return;
+        }
+        cancelMilestoneSelection();
+        pendingSelectionRequest = request;
+        milestoneSelectionAttempts = 0;
+        maybeStartPendingSelection();
+    }
+
+    /** 只在主循环空闲且没有停牌时开始一次独立选题调用；否则等到下一次 tick/状态变化。 */
+    private void maybeStartPendingSelection() {
+        CourseMilestoneSelection.Request request = pendingSelectionRequest;
+        if (request == null || !autonomous || courseClosing) {
+            return;
+        }
+        CourseStatePayload s = courseState;
+        if (s == null || !"ACTIVE".equals(s.mode()) || !request.selectionId().equals(selectionIdInState)) {
+            pendingSelectionRequest = null;
+            return;
+        }
+        if (milestoneSelectionActive || loop.phase() != null || loop.hold() != null) {
+            return;
+        }
+        pendingSelectionRequest = null;
+        startSelectionAttempt(request);
+    }
+
+    private boolean selectionAttemptValid(CancelToken token, CourseMilestoneSelection.Request request) {
+        return autonomous && milestoneSelectionActive && token == milestoneSelectionCancel && !token.isCancelled()
+                && request.selectionId().equals(milestoneSelectionId);
+    }
+
+    private void startSelectionAttempt(CourseMilestoneSelection.Request request) {
+        milestoneSelectionAttempts++;
+        milestoneSelectionActive = true;
+        milestoneSelectionId = request.selectionId();
+        milestoneSelectionRequest = request;
+        CancelToken token = new CancelToken();
+        milestoneSelectionCancel = token;
+        // 调用前现取最新身体/运行时状态；不复用上一轮请求里的缓存。
+        parts.seat().state(companion).whenComplete((sitting, failed) -> parts.main().execute(() -> {
+            if (!selectionAttemptValid(token, request)) {
+                return;
+            }
+            if (failed != null || sitting == null) {
+                selectionAttemptFailed(request, token, "could not read the fresh runtime state");
+                return;
+            }
+            generation = sitting.generation();
+            stateArrived(sitting.state());
+            String runtimeXml = runtimeState();
+            String memoryIndex = notes.formatXml();
+            StringBuilder xml = new StringBuilder();
+            if (runtimeXml != null && !runtimeXml.isBlank()) {
+                xml.append(runtimeXml).append('\n');
+            }
+            xml.append(CourseMilestoneSelection.packText(request));
+            if (!memoryIndex.isBlank()) {
+                xml.append('\n').append(memoryIndex);
+            }
+            ModelRequest modelRequest = AgentRequestContext.turn(convo.snapshot(), xml.toString(), personaText(),
+                    catalog, skills.formatList(), List.of(milestoneSelectionTool), pictures);
+            Constants.LOG.info("[numen-course#{}] milestone selection {} attempt {} with {} candidate(s)",
+                    companion, request.selectionId(), milestoneSelectionAttempts, request.candidates().size());
+            loop.consult(LoopEvent.Purpose.MILESTONE_SELECTION, modelRequest, token, outcome -> parts.main().execute(() -> {
+                if (!selectionAttemptValid(token, request)) {
+                    return;
+                }
+                if (outcome instanceof ModelOutcome.Answered answered) {
+                    String chosen = CourseMilestoneSelection.parseChoice(answered.turn(), request);
+                    if (chosen.isBlank()) {
+                        selectionAttemptFailed(request, token, "the model did not call " + CourseSelectMilestoneTool.NAME
+                                + " with a frozen candidate");
+                        return;
+                    }
+                    long id = courseAuxSeq.incrementAndGet();
+                    awaitingSelectResultId = id;
+                    NumenNetwork.sendToServer(new CourseSelectMilestonePayload(companion, id, request.selectionId(),
+                            chosen, request.revision()));
+                } else {
+                    selectionAttemptFailed(request, token, "the model call failed");
+                }
+            }));
+        }));
+    }
+
+    /** 模型没选对/参数非法/调用失败：同一 selectionId 最多重发一次；再次失败暂停为 PAUSED_RECOVERY 并通知。 */
+    private void selectionAttemptFailed(CourseMilestoneSelection.Request request, CancelToken token, String reason) {
+        if (!selectionAttemptValid(token, request)) {
+            return;
+        }
+        if (milestoneSelectionAttempts < 2) {
+            startSelectionAttempt(request);
+            return;
+        }
+        cancelMilestoneSelection();
+        requestCoursePause("milestone selection failed: " + reason);
+    }
+
+    /** 服务端选题提交结果。 */
+    public void onCourseSelectResult(CourseSelectResultPayload p) {
+        if (p == null || !companion.equals(p.companion())) {
+            return;
+        }
+        if (p.requestId() == 0 || p.requestId() != awaitingSelectResultId) {
+            return;
+        }
+        awaitingSelectResultId = 0;
+        CourseMilestoneSelection.Request request = milestoneSelectionRequest;
+        if (!milestoneSelectionActive || request == null || !p.selectionId().equals(milestoneSelectionId)) {
+            return;
+        }
+        String result = p.result() == null ? "" : p.result();
+        switch (result) {
+            case "OK" -> {
+                cancelMilestoneSelection();
+                // 结果前服务端已推送带新目标的状态镜像；若还没到，由 onCourseState 唤醒。
+                maybeWakeCourse();
+            }
+            case "INVALID" -> {
+                if (milestoneSelectionAttempts < 2) {
+                    startSelectionAttempt(request);
+                } else {
+                    cancelMilestoneSelection();
+                    requestCoursePause("milestone selection failed: " + p.message());
+                }
+            }
+            case "STALE" -> cancelMilestoneSelection();
+            default -> {
+                cancelMilestoneSelection();
+                requestCoursePause("milestone selection failed: " + p.message());
+            }
+        }
+    }
+
     /** 服务端课程镜像到达。事件只是通知；课程是否完成以镜像里的服务端状态为准。 */
     public void onCourseState(CourseStatePayload p) {
         if (p == null || !companion.equals(p.companion())) {
@@ -1114,8 +1305,8 @@ public final class LoopHost implements ClientContext {
         if (!oldSession.equals(newSession) || !"ACTIVE".equals(p.mode())) {
             discardStaleAutonomyEvents();
         }
-        if (old != null && "GOAL_STEWARD".equals(p.checker()) && !old.themeId().equals(p.themeId())
-                && goals.goal() != null) {
+        if (old != null && goals.goal() != null && "GOAL_STEWARD".equals(old.checker())
+                && (!p.themeId().equals(old.themeId()) || !"GOAL_STEWARD".equals(p.checker()))) {
             internalGoalSwitch = true;
             goals.clear("course theme switched after threshold");
             internalGoalSwitch = false;
@@ -1127,12 +1318,17 @@ public final class LoopHost implements ClientContext {
             cancelGoalPlanning();
             guidanceDesk.discardAll();
             guidanceDesk.reopen();
+            cancelMilestoneSelection();
+            selectionIdInState = "";
             return;
         }
         if (!"ACTIVE".equals(p.mode())) {
             cancelGoalPlanning();
+            cancelMilestoneSelection();
+            selectionIdInState = "";
         }
         if ("ACTIVE".equals(p.mode())) {
+            syncMilestoneSelection(p);
             String unitKey = courseUnitKey(p);
             boolean reentered = old == null || !"ACTIVE".equals(old.mode());
             boolean freshSession = old == null || "DISABLED".equals(old.mode());
@@ -1161,22 +1357,10 @@ public final class LoopHost implements ClientContext {
                 Constants.LOG.info("[numen-course#{}] autonomy session {} is active after {} ack; loop resumed",
                         companion, newSession, action);
             }
-            if (p.completed() && "ADVANCEMENT".equals(p.checker()) && !courseClosing
-                    && loop.phase() == null && loop.hold() == null && pendingCourseReviews == 0
-                    && !fallbackReviewActive) {
-                // 定期/恢复兜底：服务端镜像显示 isDone 而循环空闲，走同一个审核入口确认而不是再叫模型。
-                lastWokenCourseKey = courseUnitKey(p);
-                fallbackReview();
-            } else {
-                maybeWakeCourse();
-            }
+            maybeWakeCourse();
         } else if ("PAUSED".equals(p.mode()) || "STOPPED".equals(p.mode())
                 || "PAUSED_RECOVERY".equals(p.mode())) {
             guidanceDesk.suspend();
-        } else if ("STOPPED".equals(p.mode())) {
-            courseClosing = false;
-            courseConfirmedInRun = false;
-            lastWokenCourseKey = "";
         }
     }
 
@@ -1186,7 +1370,7 @@ public final class LoopHost implements ClientContext {
         if (!autonomous || s == null || !"ACTIVE".equals(s.mode()) || courseClosing || courseConfirmedInRun) {
             return;
         }
-        if (pendingCourseReviews > 0 || fallbackReviewActive) {
+        if (pendingCourseReviews > 0 || hasPendingMilestoneSelection()) {
             return;
         }
         if (loop.phase() != null || loop.hold() != null) {
@@ -1335,8 +1519,72 @@ public final class LoopHost implements ClientContext {
         return sb.toString();
     }
 
-    /** 内核事件监听：run 正常收尾时推进课程、自动续跑或兜底审核。 */
+    private void sendCourseRunEvent(String kind) {
+        CourseStatePayload s = courseState;
+        if (s == null) {
+            return;
+        }
+        NumenNetwork.sendToServer(new CourseRunPayload(companion, 0L, kind, s.themeVisitId(),
+                s.curriculumRevision()));
+    }
+
+    /** 主路径收尾或普通 run 正常结束：请服务端应用待转换/计停滞，结果决定是否续跑同一单元。 */
+    private void sendCourseRunDone(CourseStatePayload s) {
+        long id = courseAuxSeq.incrementAndGet();
+        awaitingRunResultId = id;
+        awaitingRunStateKey = courseUnitKey(s);
+        NumenNetwork.sendToServer(new CourseRunPayload(companion, id, "DONE", s.themeVisitId(),
+                s.curriculumRevision()));
+    }
+
+    /** 服务端对完整 run 结束的处理结果。 */
+    public void onCourseRunResult(CourseRunResultPayload p) {
+        if (p == null || !companion.equals(p.companion())) {
+            return;
+        }
+        if (p.requestId() == 0 || p.requestId() != awaitingRunResultId) {
+            return;
+        }
+        awaitingRunResultId = 0;
+        String action = p.action() == null ? "" : p.action();
+        switch (action) {
+            case "CONTINUE" -> {
+                awaitingRunStateKey = "";
+                autoContinueSameUnit();
+            }
+            case "TRANSITIONED" -> {
+                CourseStatePayload s = courseState;
+                boolean stateChanged = s != null && !courseUnitKey(s).equals(awaitingRunStateKey);
+                awaitingRunStateKey = "";
+                if (stateChanged) {
+                    maybeWakeCourse();
+                }
+            }
+            case "SELECTING" -> {
+                awaitingRunStateKey = "";
+                maybeStartPendingSelection();
+            }
+            case "PAUSED" -> {
+                awaitingRunStateKey = "";
+                // 服务端已进入 PAUSED_RECOVERY 或保存失败；保留镜像，等待主人显式恢复。
+            }
+            default -> awaitingRunStateKey = "";
+        }
+    }
+
+    /** 内核事件监听：run 正常结束交给服务端做计分/停滞/待转换，按结果自动续跑或等待新课程镜像。 */
     private void onCourseLoopEvent(LoopEvent event) {
+        if (event instanceof LoopEvent.RunStarted) {
+            courseRunReported = false;
+            CourseStatePayload s = courseState;
+            if (autonomous && s != null && "ACTIVE".equals(s.mode()) && "ADVANCEMENT".equals(s.checker())
+                    && !s.currentMilestoneId().isBlank() && !hasPendingMilestoneSelection() && !courseClosing) {
+                courseRunReported = true;
+                NumenNetwork.sendToServer(new CourseRunPayload(companion, 0L, "STARTED", s.themeVisitId(),
+                        s.curriculumRevision()));
+            }
+            return;
+        }
         if (event instanceof LoopEvent.AssistantMessage message) {
             if (courseClosing) {
                 if (message.turn().hasToolCalls()) {
@@ -1350,8 +1598,13 @@ public final class LoopHost implements ClientContext {
         if (!(event instanceof LoopEvent.RunEnded ended)) {
             return;
         }
+        boolean reported = courseRunReported;
+        courseRunReported = false;
         if (ended.end() instanceof RunEnd.ResearchFailed) {
             // 研究运行级失败：课程暂停并保留状态，等待主人显式恢复；不判卷、不续跑、不发下一课唤醒。
+            if (reported) {
+                sendCourseRunEvent("RESEARCH_FAILED");
+            }
             courseClosing = false;
             courseConfirmedInRun = false;
             lastWokenCourseKey = "";
@@ -1362,12 +1615,18 @@ public final class LoopHost implements ClientContext {
             return;
         }
         if (ended.end() instanceof RunEnd.Failed) {
+            if (reported) {
+                sendCourseRunEvent("FAILED");
+            }
             guidanceDesk.discardAll();
             courseClosing = false;
             courseConfirmedInRun = false;
             return;
         }
         if (ended.end() instanceof RunEnd.Halted halted) {
+            if (reported) {
+                sendCourseRunEvent("HALTED");
+            }
             if (halted.reason() == HaltReason.OWNER_STOP) {
                 guidanceDesk.suspend();
             } else {
@@ -1403,52 +1662,27 @@ public final class LoopHost implements ClientContext {
                 return;
             }
             guidanceDesk.reopen();
-            maybeWakeCourse();
+            // 收尾有效：服务端在 RunEnd.DONE 后应用运行态 pendingTransition（换题或选下一目标）。
+            sendCourseRunDone(s);
             return;
         }
         if (s.currentMilestoneId().isBlank() || !"ADVANCEMENT".equals(s.checker())) {
             return;
         }
-        if (s.completed()) {
-            fallbackReview();
-        } else {
-            autoContinueSameUnit();
+        if (reported) {
+            // 服务端做最终权威扫描、兜底确认与停滞计数，再返回 CONTINUE/TRANSITIONED/SELECTING/PAUSED。
+            sendCourseRunDone(s);
         }
     }
 
-    /** run 结束未申报但镜像显示 isDone：走同一个审核入口兜底确认，确认后空闲唤醒下一课。 */
-    private void fallbackReview() {
-        if (fallbackReviewActive || pendingCourseReviews > 0) {
-            return;
-        }
-        fallbackReviewActive = true;
-        coursePort.review(outcome -> {
-            fallbackReviewActive = false;
-            if (outcome.result() == com.dwinovo.numen.api.course.ReviewResult.CONFIRMED
-                    || outcome.result() == com.dwinovo.numen.api.course.ReviewResult.ALREADY_CONFIRMED) {
-                consecutiveContinues = 0;
-                lastWokenCourseKey = "";
-            } else if (outcome.result() == com.dwinovo.numen.api.course.ReviewResult.NOT_DONE) {
-                autoContinueSameUnit();
-            }
-            // ERROR / STALE：保留状态、暂停自动推进，不唤醒下一课，等待主人处理。
-        });
-    }
-
-    /** 固定课程同一 milestone 的自动续跑：同一单元/revision 去重，连续无进展达到上限即暂停。 */
+    /** 固定课程同一 milestone 的自动续跑：同一单元/revision 去重；停滞与失败标记由服务端判定（15 run）。 */
     private void autoContinueSameUnit() {
         CourseStatePayload s = courseState;
-        if (!autonomous || s == null || !"ACTIVE".equals(s.mode()) || courseClosing || courseConfirmedInRun) {
+        if (!autonomous || s == null || !"ACTIVE".equals(s.mode()) || courseClosing || courseConfirmedInRun
+                || hasPendingMilestoneSelection()) {
             return;
         }
-        if (s.currentMilestoneId().isBlank()) {
-            return;
-        }
-        if (consecutiveContinues >= MAX_CONSECUTIVE_CONTINUES) {
-            // 连续无进展保护：本次不再唤醒；服务端状态保留，等待主人显式恢复。
-            lastWokenCourseKey = courseUnitKey(s);
-            Constants.LOG.warn("[numen-course#{}] automatic continuation paused after {} runs without progress",
-                    companion, consecutiveContinues);
+        if (s.currentMilestoneId().isBlank() || !"ADVANCEMENT".equals(s.checker())) {
             return;
         }
         consecutiveContinues++;
@@ -1467,7 +1701,9 @@ public final class LoopHost implements ClientContext {
         if (old != null) {
             courseState = new CourseStatePayload(companion, old.worldKey(), old.mode(), old.themeId(),
                     old.checker(), p.advancementId(), p.curriculumRevision(), p.completed(), p.courseXml(),
-                    old.completedGoalCount(), old.notMetCheckCount(), old.autonomySession());
+                    old.completedGoalCount(), old.notMetCheckCount(), old.autonomySession(), old.themeVisitId(),
+                    old.themeScore(), old.effectiveThreshold(), old.remainingScore(), old.failedMilestones(),
+                    old.stagnantRuns(), old.selectionJson());
         }
         ReviewResult result;
         try {
@@ -1476,7 +1712,7 @@ public final class LoopHost implements ClientContext {
             result = ReviewResult.ERROR;
         }
         boolean confirmed = result == ReviewResult.CONFIRMED || result == ReviewResult.ALREADY_CONFIRMED;
-        if (confirmed && !fallbackReviewActive) {
+        if (confirmed) {
             courseClosing = true;
             courseConfirmedInRun = true;
             researchUnlocked = false;
@@ -1585,6 +1821,10 @@ public final class LoopHost implements ClientContext {
                     } else {
                         lastWokenCourseKey = "";
                     }
+                    cancelMilestoneSelection();
+                    selectionIdInState = "";
+                    awaitingRunResultId = 0;
+                    courseRunReported = false;
                     // 不能在这里先放行内脑:新自治会话的 token 要等服务器把 ack 落成 ACTIVE 后才签发。
                     // 等 onCourseState 收到带 token 的 ACTIVE 镜像时再 resumeFromOwnerCommand。
                     pendingActiveAction = action;
@@ -1597,9 +1837,15 @@ public final class LoopHost implements ClientContext {
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "PAUSED", s.themeId(),
                             s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
-                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "");
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "", s.themeVisitId(),
+                            s.themeScore(), s.effectiveThreshold(), s.remainingScore(), s.failedMilestones(),
+                            s.stagnantRuns(), "");
                 }
                 pendingActiveAction = "";
+                cancelMilestoneSelection();
+                selectionIdInState = "";
+                awaitingRunResultId = 0;
+                courseRunReported = false;
                 discardStaleAutonomyEvents();
                 lastWokenCourseKey = "";
                 guidanceDesk.suspend();
@@ -1613,9 +1859,15 @@ public final class LoopHost implements ClientContext {
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "STOPPED", s.themeId(),
                             s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
-                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "");
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "", s.themeVisitId(),
+                            s.themeScore(), s.effectiveThreshold(), s.remainingScore(), s.failedMilestones(),
+                            s.stagnantRuns(), "");
                 }
                 pendingActiveAction = "";
+                cancelMilestoneSelection();
+                selectionIdInState = "";
+                awaitingRunResultId = 0;
+                courseRunReported = false;
                 discardStaleAutonomyEvents();
                 courseClosing = false;
                 courseConfirmedInRun = false;
@@ -1630,9 +1882,15 @@ public final class LoopHost implements ClientContext {
                 if (s != null) {
                     courseState = new CourseStatePayload(companion, s.worldKey(), "DISABLED", s.themeId(),
                             s.checker(), s.currentMilestoneId(), s.curriculumRevision(), s.completed(),
-                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "");
+                            s.courseXml(), s.completedGoalCount(), s.notMetCheckCount(), "", s.themeVisitId(),
+                            s.themeScore(), s.effectiveThreshold(), s.remainingScore(), s.failedMilestones(),
+                            s.stagnantRuns(), "");
                 }
                 pendingActiveAction = "";
+                cancelMilestoneSelection();
+                selectionIdInState = "";
+                awaitingRunResultId = 0;
+                courseRunReported = false;
                 discardStaleAutonomyEvents();
                 loop.halt(HaltReason.OWNER_STOP);
             }
@@ -1653,6 +1911,7 @@ public final class LoopHost implements ClientContext {
         }
         wasDriving = driving;
         loop.tick();
+        maybeStartPendingSelection();
     }
 
     // ---- 主人的日程 ----

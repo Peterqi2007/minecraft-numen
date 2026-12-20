@@ -38,6 +38,8 @@ public final class FileCourseStore implements CourseStore {
     private final Path dir;
     private final Executor io;
     private final Map<UUID, CompletableFuture<Void>> tails = new ConcurrentHashMap<>();
+    /** 未来版本（schemaVersion > 当前）的课程文件：拒绝加载，也拒绝覆盖原文件。 */
+    private final java.util.Set<UUID> refused = ConcurrentHashMap.newKeySet();
 
     public FileCourseStore(Path worldNumenDir) {
         this(worldNumenDir.resolve("p3").resolve("courses"), NumenIo.executor());
@@ -66,6 +68,25 @@ public final class FileCourseStore implements CourseStore {
             try {
                 String text = Files.readString(file, StandardCharsets.UTF_8);
                 JsonObject o = JsonParser.parseString(text).getAsJsonObject();
+                int schema = CourseState.schemaVersionOf(o);
+                if (schema > CourseState.SCHEMA_VERSION) {
+                    refused.add(companion);
+                    Constants.LOG.error("[numen-course] refusing to load {}: schemaVersion {} is newer than this build supports ({}); the file is left untouched",
+                            file, schema, CourseState.SCHEMA_VERSION);
+                    return Optional.empty();
+                }
+                if (schema != CourseState.SCHEMA_VERSION) {
+                    // Q10: v1 与无版本文件不迁移，直接丢弃；不是课程进度真源的 themes.json 另行保留。
+                    Constants.LOG.info("[numen-course] discarding {}: schemaVersion {} is not current ({}); starting with an empty course",
+                            file, schema, CourseState.SCHEMA_VERSION);
+                    try {
+                        Files.deleteIfExists(file);
+                    } catch (IOException deleteFailed) {
+                        Constants.LOG.warn("[numen-course] could not delete the old course file {}: {}", file,
+                                deleteFailed.toString());
+                    }
+                    return Optional.empty();
+                }
                 return Optional.ofNullable(CourseState.fromJson(o, worldKey, companion));
             } catch (RuntimeException | IOException e) {
                 Constants.LOG.warn("[numen-course] could not read {}: {}; treating as no saved course",
@@ -81,6 +102,10 @@ public final class FileCourseStore implements CourseStore {
             return CompletableFuture.completedFuture(false);
         }
         UUID companion = UUID.fromString(state.companionUuid);
+        if (refused.contains(companion)) {
+            Constants.LOG.error("[numen-course] refusing to overwrite the newer-version course file of {}", companion);
+            return CompletableFuture.completedFuture(false);
+        }
         byte[] bytes = GSON.toJson(state.toJson()).getBytes(StandardCharsets.UTF_8);
         CompletableFuture<Boolean> result = new CompletableFuture<>();
         synchronized (tails) {

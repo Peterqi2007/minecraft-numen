@@ -73,7 +73,9 @@ public sealed interface LoopEvent {
         /** 整理记忆。 */
         COMPACT,
         /** 长期目标的评估:不是 run,经 {@link AgentLoop#consult} 发出。 */
-        GOAL
+        GOAL,
+        /** 固定成就课程的下一里程碑独立选题调用：不是 run，不进入主循环历史。 */
+        MILESTONE_SELECTION
     }
 
     enum Boundary {

@@ -52,13 +52,25 @@ public final class ClientPayloadHandlers {
         ClientPayloadSink.courseState = p -> {
             com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
             if (brain != null) {
-                brain.onCourseState(p);
+                brain.onCourseState(localizeSelection(p));
             }
         };
         ClientPayloadSink.courseReviewResult = p -> {
             com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
             if (brain != null) {
                 brain.onCourseReviewResult(p);
+            }
+        };
+        ClientPayloadSink.courseRunResult = p -> {
+            com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
+            if (brain != null) {
+                brain.onCourseRunResult(p);
+            }
+        };
+        ClientPayloadSink.courseSelectResult = p -> {
+            com.dwinovo.numen.api.mind.LoopHost brain = com.dwinovo.numen.api.client.seat.ClientSeats.brain(p.companion());
+            if (brain != null) {
+                brain.onCourseSelectResult(p);
             }
         };
         ClientPayloadSink.autonomousCommand = p -> {
@@ -101,6 +113,32 @@ public final class ClientPayloadHandlers {
             ClientNumenLocations.update(s.uuid(), new ClientNumenLocations.Snapshot(
                     s.found(), s.loaded(), s.x(), s.y(), s.z(), s.dimension(), s.hp(), s.maxHp(), now));
         }
+    }
+
+    /** 选题状态包里的主题/里程碑名称在客户端按当前语言本地化（服务端没有模组翻译资源）。 */
+    private static com.dwinovo.numen.api.network.payload.CourseStatePayload localizeSelection(
+            com.dwinovo.numen.api.network.payload.CourseStatePayload p) {
+        if (p.selectionJson() == null || p.selectionJson().isBlank()) {
+            return p;
+        }
+        com.dwinovo.numen.api.course.CourseMilestoneSelection.Request request =
+                com.dwinovo.numen.api.course.CourseMilestoneSelection.fromJson(p.selectionJson());
+        if (request == null) {
+            return p;
+        }
+        java.util.function.UnaryOperator<String> localizer = key -> {
+            if (key == null || key.isBlank()) {
+                return key == null ? "" : key;
+            }
+            return net.minecraft.client.resources.language.I18n.exists(key)
+                    ? net.minecraft.client.resources.language.I18n.get(key) : key;
+        };
+        String json = com.dwinovo.numen.api.course.CourseMilestoneSelection.toJson(request.localized(localizer));
+        return new com.dwinovo.numen.api.network.payload.CourseStatePayload(p.companion(), p.worldKey(), p.mode(),
+                p.themeId(), p.checker(), p.currentMilestoneId(), p.curriculumRevision(), p.completed(),
+                p.courseXml(), p.completedGoalCount(), p.notMetCheckCount(), p.autonomySession(), p.themeVisitId(),
+                p.themeScore(), p.effectiveThreshold(), p.remainingScore(), p.failedMilestones(), p.stagnantRuns(),
+                json);
     }
 
     private static void handleUiAction(ClientUiActionPayload p) {

@@ -33,6 +33,8 @@ public final class ClientPayloadSink {
     public static volatile Consumer<com.dwinovo.numen.api.network.payload.BackpackOpenPayload> backpack = p -> {};
     public static volatile Consumer<com.dwinovo.numen.api.network.payload.CourseStatePayload> courseState = p -> {};
     public static volatile Consumer<com.dwinovo.numen.api.network.payload.CourseReviewResultPayload> courseReviewResult = p -> {};
+    public static volatile Consumer<com.dwinovo.numen.api.network.payload.CourseRunResultPayload> courseRunResult = p -> {};
+    public static volatile Consumer<com.dwinovo.numen.api.network.payload.CourseSelectResultPayload> courseSelectResult = p -> {};
     public static volatile Consumer<com.dwinovo.numen.api.network.payload.AutonomousCommandPayload> autonomousCommand = p -> {};
     public static volatile Consumer<com.dwinovo.numen.api.network.payload.CourseAdminResultPayload> courseAdminResult = p -> {};
 }
