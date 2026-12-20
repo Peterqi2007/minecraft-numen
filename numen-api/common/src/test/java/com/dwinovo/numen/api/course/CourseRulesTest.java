@@ -68,4 +68,18 @@ class CourseRulesTest {
         assertEquals("", CourseState.fromJson(legacy, "w", s.companion()).autonomySession,
                 "old course files read as a closed scope");
     }
+
+    @Test
+    void longRevisionsSurviveTheCourseFileRoundTrip() {
+        CourseState s = state();
+        s.curriculumRevision = 3_000_000_000L;
+        s.lastAppliedVerdictRevision = 1_797_738_736_525_002L;
+        s.lastConfirmedReview = new CourseState.LastConfirmedReview();
+        s.lastConfirmedReview.advancementId = "minecraft:story/smelt_iron";
+        s.lastConfirmedReview.revision = 3_000_000_000L;
+        CourseState back = CourseState.fromJson(s.toJson(), "w", s.companion());
+        assertEquals(3_000_000_000L, back.curriculumRevision);
+        assertEquals(1_797_738_736_525_002L, back.lastAppliedVerdictRevision);
+        assertEquals(3_000_000_000L, back.lastConfirmedReview.revision);
+    }
 }

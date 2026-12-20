@@ -102,15 +102,15 @@ public final class CourseState {
         s.currentMilestoneId = str(o, "currentMilestoneId");
         s.completedGoalCount = num(o, "completedGoalCount", 0);
         s.notMetCheckCount = num(o, "notMetCheckCount", 0);
-        s.curriculumRevision = num(o, "curriculumRevision", 0);
-        s.lastAppliedVerdictRevision = num(o, "lastAppliedVerdictRevision", 0);
+        s.curriculumRevision = num(o, "curriculumRevision", 0L);
+        s.lastAppliedVerdictRevision = num(o, "lastAppliedVerdictRevision", 0L);
         s.currentGoalId = str(o, "currentGoalId");
         s.autonomySession = str(o, "autonomySession");
         if (o.has("lastConfirmedReview") && o.get("lastConfirmedReview").isJsonObject()) {
             JsonObject r = o.getAsJsonObject("lastConfirmedReview");
             LastConfirmedReview l = new LastConfirmedReview();
             l.advancementId = str(r, "advancementId");
-            l.revision = num(r, "revision", 0);
+            l.revision = num(r, "revision", 0L);
             s.lastConfirmedReview = l;
         }
         return s;
