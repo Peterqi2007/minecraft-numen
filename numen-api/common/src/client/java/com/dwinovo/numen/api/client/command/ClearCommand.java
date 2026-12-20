@@ -29,6 +29,10 @@ final class ClearCommand implements ChatCommand {
 
     @Override
     public String unavailable(CompanionView loop) {
+        String locked = ChatCommands.autonomyLock(loop);
+        if (locked != null) {
+            return locked;
+        }
         return loop == null || loop.clearProblem() == null ? null : I18n.get(loop.clearProblem());
     }
 

@@ -57,6 +57,11 @@ final class SkillCommandSource implements CommandSource {
             return true;
         }
 
+        @Override
+        public String unavailable(CompanionView loop) {
+            return ChatCommands.autonomyLock(loop);
+        }
+
         /**
          * 把技能正文交给她,顺带捎上主人的要求。
          *

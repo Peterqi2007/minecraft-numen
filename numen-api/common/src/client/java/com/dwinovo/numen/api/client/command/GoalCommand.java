@@ -42,6 +42,11 @@ final class GoalCommand implements ChatCommand {
             java.util.Set.of("clear", "stop", "off", "reset", "none", "cancel");
 
     @Override
+    public String unavailable(CompanionView loop) {
+        return ChatCommands.autonomyLock(loop);
+    }
+
+    @Override
     public String run(CompanionView loop, String args) {
         GoalState goal = loop.goal();
         if (args.isBlank()) {

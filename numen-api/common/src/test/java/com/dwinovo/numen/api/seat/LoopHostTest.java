@@ -46,6 +46,8 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -636,5 +638,23 @@ class LoopHostTest {
                 "the closed scope's task result is gone; the owner's words and the safety fact stay");
         assertTrue(host.inbox().entries().stream().allMatch(e -> e.autonomySession() == null));
         assertFalse(host.autonomousActive());
+    }
+
+    @Test
+    void localCommandsThatChangeHerGoalOrContextAreLockedUntilAutonomousModeExits() {
+        net.minecraft.client.resources.language.NumenTestLanguage.install();
+        var view = new com.dwinovo.numen.api.client.agent.CompanionView(HER, host, event -> { });
+        host.onCourseState(new CourseStatePayload(HER, "test-world", "PAUSED", "", "ADVANCEMENT", "", 1L,
+                false, "", 0, 0, ""));
+        assertTrue(host.autonomous());
+        assertNotNull(com.dwinovo.numen.api.client.command.ChatCommands.dispatch(view, "/goal keep digging"));
+        assertNotNull(com.dwinovo.numen.api.client.command.ChatCommands.dispatch(view, "/clear"));
+        assertNotNull(com.dwinovo.numen.api.client.command.ChatCommands.dispatch(view, "/compact"));
+        assertNull(host.goal(), "a locked /goal must not set a goal");
+        var goal = com.dwinovo.numen.api.client.command.ChatCommands.find(view, "goal");
+        assertNotNull(goal.unavailable(view));
+        host.onCourseState(new CourseStatePayload(HER, "test-world", "DISABLED", "", "ADVANCEMENT", "", 1L,
+                false, "", 0, 0, ""));
+        assertNull(goal.unavailable(view), "leaving autonomous mode unlocks the command again");
     }
 }

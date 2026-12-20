@@ -221,6 +221,12 @@ public final class NumenCommands {
             return 0;
         }
         NumenPlayer her = named.get(0);
+        if (com.dwinovo.numen.api.autonomy.Autonomy.mode(her.getUUID())
+                != com.dwinovo.numen.api.autonomy.AutonomyMode.OFF) {
+            caller.sendFailure(Component.literal("Autonomous mode has not exited for "
+                    + her.getName().getString() + "; use /numen autonomous to pause/stop/off first."));
+            return 0;
+        }
         String program = StringArgumentType.getString(ctx, "program");
         MinecraftServer server = caller.getServer();
         server.tell(new TickTask(server.getTickCount(), () -> com.dwinovo.numen.api.program.ServerPrograms.launch(her,

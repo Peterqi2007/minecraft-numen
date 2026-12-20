@@ -141,6 +141,11 @@ public final class CompanionView {
         return state.clearProblem();
     }
 
+    /** 自主模式是否尚未退出（active/paused/stopped/paused-recovery）；本地命令据此拒绝会绕过 guidance 的入口。 */
+    public boolean autonomyNotExited() {
+        return host != null && host.autonomous();
+    }
+
     /** 上下文水位百分比。 */
     public int contextPercent() {
         return state.contextPercent();

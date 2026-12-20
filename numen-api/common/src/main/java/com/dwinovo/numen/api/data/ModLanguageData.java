@@ -667,6 +667,7 @@ public final class ModLanguageData {
         public static final String CMD_GOAL_EMPTY = "numen.cmd.goal_empty";
         public static final String CMD_GOAL_STATUS = "numen.cmd.goal_status";
         public static final String CMD_GOAL_MISSING = "numen.cmd.goal_missing";
+        public static final String CMD_AUTONOMY_LOCKED = "numen.cmd.autonomy_locked";
         public static final String CMD_POPUP_ONLY = "numen.cmd.popup_only";
         public static final String CMD_SKILL = "numen.cmd.skill";
         public static final String CMD_SKILL_ARGS = "numen.cmd.skill_args";
@@ -1496,6 +1497,8 @@ public final class ModLanguageData {
         adder.add(Keys.CMD_GOAL_EMPTY, "No goal yet. Just say what to do: /goal clear the woods by the front door");
         adder.add(Keys.CMD_GOAL_STATUS, "Goal: %s\nRunning %s · turn %s · %s tokens");
         adder.add(Keys.CMD_GOAL_MISSING, "Still missing: %s");
+        adder.add(Keys.CMD_AUTONOMY_LOCKED,
+                "Autonomous mode is still on; exit it with /numen autonomous before using this command.");
         adder.add(Keys.CMD_POPUP_ONLY, "%s works in the chat panel.");
         adder.add(Keys.CMD_SKILL, "Skill");
         adder.add(Keys.CMD_SKILL_ARGS, "[request]");
@@ -2364,6 +2367,7 @@ public final class ModLanguageData {
         adder.add(Keys.CMD_GOAL_EMPTY, "还没有目标。直接说要做什么:/goal 把家门口那片林子清干净");
         adder.add(Keys.CMD_GOAL_STATUS, "目标:%s\n跑了 %s · 第 %s 轮 · %s token");
         adder.add(Keys.CMD_GOAL_MISSING, "还差:%s");
+        adder.add(Keys.CMD_AUTONOMY_LOCKED, "自主模式尚未退出；请先用 /numen autonomous 退出，再使用这条命令。");
         adder.add(Keys.CMD_POPUP_ONLY, "%s 要在聊天面板里用。");
         adder.add(Keys.CMD_SKILL, "技能");
         adder.add(Keys.CMD_SKILL_ARGS, "[要求]");

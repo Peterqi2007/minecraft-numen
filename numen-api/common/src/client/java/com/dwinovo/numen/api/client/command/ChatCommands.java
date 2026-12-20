@@ -83,6 +83,11 @@ public final class ChatCommands {
         return !t.isEmpty() && t.charAt(0) == PREFIX;
     }
 
+    /** 自主模式未退出时，改变她的目标/上下文或走技能入口的本地命令一律不可用。 */
+    public static String autonomyLock(CompanionView loop) {
+        return loop != null && loop.autonomyNotExited() ? I18n.get(Keys.CMD_AUTONOMY_LOCKED) : null;
+    }
+
     /** 命令名与参数。{@code args} 已 trim,没有参数时是空串。 */
     public record Parsed(String name, String args) {}
 

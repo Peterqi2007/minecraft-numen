@@ -34,6 +34,10 @@ final class CompactCommand implements ChatCommand {
 
     @Override
     public String unavailable(CompanionView loop) {
+        String locked = ChatCommands.autonomyLock(loop);
+        if (locked != null) {
+            return locked;
+        }
         return loop == null || loop.compactProblem() == null ? null : I18n.get(loop.compactProblem());
     }
 
