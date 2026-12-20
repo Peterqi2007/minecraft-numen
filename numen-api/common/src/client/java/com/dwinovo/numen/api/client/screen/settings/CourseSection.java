@@ -168,8 +168,9 @@ final class CourseSection extends SectionPage {
             if (!el.isJsonObject()) continue;
             JsonObject theme = el.getAsJsonObject();
             String id = str(theme, "id");
-            String name = str(theme, "name");
-            String desc = str(theme, "description");
+            // 专用服没有模组的语言资源，advancement 主题标题/简介会以翻译键传来；展示时用客户端语言解析。
+            String name = localizable(str(theme, "name"));
+            String desc = localizable(str(theme, "description"));
             boolean builtIn = theme.has("builtIn") && theme.get("builtIn").getAsBoolean();
             String checkers = "";
             if (theme.has("checkers") && theme.get("checkers").isJsonArray()) {
@@ -322,6 +323,11 @@ final class CourseSection extends SectionPage {
             }
         }
         return false;
+    }
+
+    /** 主题名/简介如果是当前客户端认识的翻译键(尤其模组 advancement),就地翻译;普通自定义文字原样返回。 */
+    private static String localizable(String text) {
+        return text != null && I18n.exists(text) ? I18n.get(text) : text;
     }
 
     private static int smallButtonWidth(Frame f, String label) {
