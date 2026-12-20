@@ -315,9 +315,11 @@ class SeatsTest {
         try {
             client.runStarted(HER, 3);
             client.runEnded(HER, 3, "HALTED", "halt.owner_stop");
+            client.runEnded(HER, 3, "RESEARCH_FAILED", "research.no_provider");
             client.runEnded(UUID.randomUUID(), 4, "DONE", "");   // 没坐着座位的同伴:不理
 
-            assertEquals(List.of("started " + HER + " 3", "ended 3 HALTED halt.owner_stop"), heard);
+            assertEquals(List.of("started " + HER + " 3", "ended 3 HALTED halt.owner_stop",
+                    "ended 3 RESEARCH_FAILED research.no_provider"), heard);
         } finally {
             started.close();
             ended.close();

@@ -97,6 +97,8 @@ public final class CompanionEvent<T> {
     public enum Outcome {
         /** 模型说完了,没有要接着处理的。 */
         DONE,
+        /** 研究运行级失败，run 以 RESEARCH_FAILED 收尾。 */
+        RESEARCH_FAILED,
         /** 模型调用失败。 */
         FAILED,
         /** 被切断(主人停止、死亡、登出、外接接管、遣散等)。 */
