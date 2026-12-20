@@ -22,7 +22,7 @@ class FileCourseStoreTest {
         UUID companion = UUID.randomUUID();
         FileCourseStore store = new FileCourseStore(temp);
         CourseState state = CourseState.fresh("world-1", companion);
-        state.themeId = "minecraft:story";
+        state.themeId = "minecraft:story/root";
         state.currentMilestoneId = "minecraft:story/iron_tools";
         state.curriculumRevision = 7;
         state.lastConfirmedReview = new CourseState.LastConfirmedReview();
@@ -32,6 +32,7 @@ class FileCourseStoreTest {
         assertTrue(Files.exists(temp.resolve("p3").resolve("courses").resolve(companion + ".json")));
         Optional<CourseState> loaded = store.load("world-1", companion).join();
         assertTrue(loaded.isPresent());
+        assertEquals("minecraft:story/root", loaded.get().themeId);
         assertEquals("minecraft:story/iron_tools", loaded.get().currentMilestoneId);
         assertEquals(7, loaded.get().curriculumRevision);
         assertEquals("minecraft:story/smelt_iron", loaded.get().lastConfirmedReview.advancementId);

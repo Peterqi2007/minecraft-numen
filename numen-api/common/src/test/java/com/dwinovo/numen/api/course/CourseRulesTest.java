@@ -10,7 +10,7 @@ class CourseRulesTest {
 
     private static CourseState state() {
         CourseState s = CourseState.fresh("w", UUID.randomUUID());
-        s.themeId = "minecraft:story";
+        s.themeId = "minecraft:story/root";
         s.checker = Checker.ADVANCEMENT;
         s.currentMilestoneId = "minecraft:story/iron_tools";
         s.curriculumRevision = 3;

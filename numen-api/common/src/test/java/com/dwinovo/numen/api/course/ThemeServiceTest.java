@@ -17,10 +17,10 @@ class ThemeServiceTest {
     @Test
     void builtInThemesAreReadOnlyAndCustomThemesPersist() {
         ThemeService themes = new ThemeService(temp);
-        themes.replaceBuiltIn(List.of(CourseTheme.of("minecraft:story", "Story", "desc", "minecraft",
+        themes.replaceBuiltIn(List.of(CourseTheme.of("minecraft:story/root", "Minecraft", "desc", "minecraft",
                 Set.of(Checker.ADVANCEMENT, Checker.GOAL_STEWARD), true)));
-        assertTrue(themes.find("minecraft:story").isPresent());
-        assertFalse(themes.canEdit("minecraft:story"));
+        assertTrue(themes.find("minecraft:story/root").isPresent());
+        assertFalse(themes.canEdit("minecraft:story/root"));
         CourseTheme made = themes.addCustom("My theme", "walk around", "custom",
                 Set.of(Checker.GOAL_STEWARD), false);
         assertTrue(made.id.startsWith("custom:"));

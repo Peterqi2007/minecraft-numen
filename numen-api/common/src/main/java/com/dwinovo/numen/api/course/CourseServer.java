@@ -41,6 +41,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * 课程与自主模式的服务端权威：读取服务端 advancement 进度、统一审核—提交入口、按世界与同伴持久化课程状态、
@@ -251,17 +252,31 @@ public final class CourseServer {
         return "";
     }
 
-    /** 当前主题的默认选择：优先 minecraft:story，否则第一个有未完成 milestone 的成就主题。 */
-    public String defaultTheme(UUID companion) {
-        if (themes.find("minecraft:story").isPresent() && !nextMilestone(companion, "minecraft:story").isBlank()) {
-            return "minecraft:story";
+    /** 原版主线（界面里的 Minecraft）主题 id 是其根 advancement 的 id，不是 "minecraft:story"。 */
+    static final String MINECRAFT_STORY_THEME = "minecraft:story/root";
+
+    /**
+     * 默认主题的纯选择：优先原版主线根主题，否则第一个有未完成 milestone 的成就主题。
+     * 内置主题的 id 是 advancement 根节点 id；没有未完成 milestone 或不支持成就检查的主题不参与。
+     */
+    static String pickDefaultTheme(List<CourseTheme> catalog, Predicate<String> hasUnfinishedMilestone) {
+        for (CourseTheme theme : catalog) {
+            if (MINECRAFT_STORY_THEME.equals(theme.id) && theme.allows(Checker.ADVANCEMENT)
+                    && hasUnfinishedMilestone.test(theme.id)) {
+                return theme.id;
+            }
         }
-        for (CourseTheme theme : themes.all()) {
-            if (theme.allows(Checker.ADVANCEMENT) && !nextMilestone(companion, theme.id).isBlank()) {
+        for (CourseTheme theme : catalog) {
+            if (theme.allows(Checker.ADVANCEMENT) && hasUnfinishedMilestone.test(theme.id)) {
                 return theme.id;
             }
         }
         return "";
+    }
+
+    /** 当前主题的默认选择：优先原版主线根主题（Minecraft），否则第一个有未完成 milestone 的成就主题。 */
+    public String defaultTheme(UUID companion) {
+        return pickDefaultTheme(themes.all(), id -> !nextMilestone(companion, id).isBlank());
     }
 
     /** 当前里程碑的就绪选择：若状态里没有或已完成未确认，保持原值（让 <completed> 显示 true）；只在空白时选下一个。 */
