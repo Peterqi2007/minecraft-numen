@@ -90,6 +90,11 @@ public final class GoalSteward {
         return goal;
     }
 
+    /** 当前目标是否是主人手动设定的：有目标且没有绑定自治会话。 */
+    public boolean manualGoal() {
+        return goal != null && autonomySession == null;
+    }
+
     /** 当前目标的代数（没有目标时是刚清除那一代的编号）。 */
     public long goalGeneration() {
         return goalGeneration;

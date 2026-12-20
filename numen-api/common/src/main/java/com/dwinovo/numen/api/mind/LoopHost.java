@@ -1559,7 +1559,7 @@ public final class LoopHost implements ClientContext {
                     reason = "no search provider is configured with a key on this client";
                 } else if (parts.driving().getAsBoolean()) {
                     reason = "an external brain is currently driving; hand control back before autonomous mode";
-                } else if (goals.goal() != null) {
+                } else if (goals.manualGoal()) {
                     reason = "a manual long-term goal is active; clear it before autonomous mode";
                 } else if ("on".equals(action) && courseState != null && !"DISABLED".equals(courseState.mode())) {
                     reason = "autonomous mode is already on";

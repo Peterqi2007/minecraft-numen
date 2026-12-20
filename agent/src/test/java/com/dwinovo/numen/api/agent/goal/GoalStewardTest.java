@@ -64,6 +64,20 @@ class GoalStewardTest extends LoopHarness {
     }
 
     @Test
+    void anAutonomousGoalIsNotCountedAsAManualGoal() {
+        GoalState goal = GoalState.of("为开放主题生成的目标", T0);
+        assertTrue(goals.set(goal));
+        assertTrue(goals.manualGoal(), "set() creates a manual goal");
+
+        goals.bindAutonomySession("autonomy-session-1");
+        assertFalse(goals.manualGoal(), "a goal generated for the autonomous course is not a manual goal");
+        assertEquals("autonomy-session-1", goals.autonomySession());
+
+        goals.clear("replaced by the course");
+        assertFalse(goals.manualGoal(), "after clearing there is no goal to block on/resume");
+    }
+
+    @Test
     void notMetYetPushesAContinuationThatStartsTheNextRun() {
         GoalState goal = goalSetAndFirstRunDone("挖 64 个铁");
         int callsBefore = model.calls.size();
